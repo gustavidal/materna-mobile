@@ -1,10 +1,8 @@
 package com.example.materna
 
-import android.R.attr.tag
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.util.Log
-import android.util.Log.e
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -56,17 +54,17 @@ import com.example.materna.screens.confirmaremail.ConfirmarEmailScreen
 import com.example.materna.screens.confirmaremail.ConfirmarEmailScreenViewModel
 import com.example.materna.screens.dashboard.DashboardScreen
 import com.example.materna.screens.dashboard.DashboardScreenViewModel
-import com.example.materna.screens.others.ConhecaDoacaoScreen
+import com.example.materna.screens.editarperfil.EditarPerfilScreen
+import com.example.materna.screens.editarperfil.EditarPerfilScreenViewModel
 import com.example.materna.screens.jornada.JornadaEstado
 import com.example.materna.screens.jornada.JornadaScreen
 import com.example.materna.screens.jornada.JornadaScreenViewModel
-import com.example.materna.screens.others.OrientacoesScreen
-import com.example.materna.screens.others.QuestionarioScreen
 import com.example.materna.screens.login.LoginScreen
 import com.example.materna.screens.login.LoginScreenViewModel
 import com.example.materna.screens.onboarding.OnboardingScreen
-import com.example.materna.screens.editarperfil.EditarPerfilScreen
-import com.example.materna.screens.editarperfil.EditarPerfilScreenViewModel
+import com.example.materna.screens.others.ConhecaDoacaoScreen
+import com.example.materna.screens.others.OrientacoesScreen
+import com.example.materna.screens.others.QuestionarioScreen
 import com.example.materna.screens.perfil.PerfilScreen
 import com.example.materna.screens.perfil.PerfilScreenViewModel
 import com.example.materna.screens.recuperarsenha.RecuperarSenhaScreen
@@ -372,7 +370,7 @@ class MainActivity : ComponentActivity() {
                             val loginScreenViewModel: LoginScreenViewModel = viewModel()
 
                             LoginScreen(
-                                modifier = Modifier.padding(innerPadding),
+                                modifier = Modifier,
                                 navController = navController,
                                 loginScreenViewModel = loginScreenViewModel
                             )
@@ -467,11 +465,14 @@ class MainActivity : ComponentActivity() {
 
                             LaunchedEffect(idDoadora) {
                                 if (idDoadora != null && idDoadora > 0) {
+                                    Log.d("DashboardNav", "Carregando dados iniciais da Dashboard para doadora ID: $idDoadora")
                                     servicosCompartilhado.buscarLocalizacaoDoadora(idDoadora)
-
                                     dashboardScreenViewModel.buscarNomeDoadora(idDoadora)
+                                    dashboardScreenViewModel.verificarBancoSelecionado(idDoadora)
                                 } else {
+                                    Log.w("DashboardNav", "Doadora não identificada na sessão local. Resetando estado da Dashboard.")
                                     dashboardScreenViewModel.atualizarNome("")
+                                    dashboardScreenViewModel.atualizarBancoSelecionado(false)
                                 }
                             }
 
@@ -821,6 +822,25 @@ class MainActivity : ComponentActivity() {
 
                                     navController.popBackStack()
                                 }
+                            )
+                        }
+
+
+
+                        composable(route = "aprender") {
+                            val progressoDao = remember(database) {
+                                database.jornadaLocalProgressDao()
+                            }
+
+                            OrientacoesScreen(
+                                idDoadora = null,
+                                idJornada = null,
+                                progressoDao = progressoDao,
+                                modoLeituraLivre = true,
+                                onVoltar = {
+                                    navController.popBackStack()
+                                },
+                                onConcluir = {}
                             )
                         }
 

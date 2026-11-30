@@ -72,7 +72,7 @@ class DocumentoEtapaUpload {
                     "text/plain".toMediaTypeOrNull()
                 )
 
-            val resposta = CloudinaryRetrofitFactory()
+            val resposta = CloudinaryRetrofitFactory
                 .getCloudinaryService()
                 .enviarDocumento(arquivo, preset)
                 .awaitResponse()

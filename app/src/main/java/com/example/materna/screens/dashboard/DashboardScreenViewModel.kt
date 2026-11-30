@@ -8,13 +8,14 @@ import androidx.lifecycle.ViewModel
 import com.example.materna.models.responses.CampanhaApiResponse
 import com.example.materna.models.responses.CampanhaResponse
 import com.example.materna.models.responses.PerfilDoadoraResponse
+import com.example.materna.models.responses.VinculoEtapaDoadoraResponse
 import com.example.materna.services.materna.MaternaRetrofitFactory
 import com.google.gson.Gson
-import java.time.Instant
-import java.time.format.DateTimeParseException
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
+import java.time.Instant
+import java.time.format.DateTimeParseException
 
 class DashboardScreenViewModel(
     context: Context,
@@ -23,9 +24,6 @@ class DashboardScreenViewModel(
 
     private val _nomeDoadora = MutableLiveData<String>()
     val nomeDoadora: LiveData<String> = _nomeDoadora
-
-    private val _bancoSelecionado = MutableLiveData<Boolean>()
-    val bancoSelecionado: LiveData<Boolean> = _bancoSelecionado
 
     private val _campanhas = MutableLiveData<List<CampanhaResponse>>()
     val campanhas: LiveData<List<CampanhaResponse>> = _campanhas
@@ -200,9 +198,87 @@ class DashboardScreenViewModel(
         )
     }
 
+    // Adicione nas propriedades do DashboardScreenViewModel:
+    private val _bancoSelecionado = MutableLiveData<Boolean>(true)
+    val bancoSelecionado: LiveData<Boolean> = _bancoSelecionado
+
+    private var chamadaVinculos: Call<VinculoEtapaDoadoraResponse>? = null
+
+    fun verificarBancoSelecionado(idDoadora: Int) {
+        val tag = "DashboardBanco"
+
+        if (idDoadora <= 0) {
+            Log.w(tag, "ID da doadora inválido ($idDoadora). Exibindo card de seleção de banco.")
+            _bancoSelecionado.value = false
+            return
+        }
+
+        chamadaVinculos?.cancel()
+        Log.d(tag, "Consultando vínculos ativos para a doadora ID: $idDoadora")
+
+        val call = MaternaRetrofitFactory(applicationContext)
+            .getVinculoEtapaDoadoraService()
+            .buscarVinculosDoadora(idDoadora)
+
+        chamadaVinculos = call
+
+        call.enqueue(
+            object : Callback<VinculoEtapaDoadoraResponse> {
+                override fun onResponse(
+                    call: Call<VinculoEtapaDoadoraResponse>,
+                    response: Response<VinculoEtapaDoadoraResponse>,
+                ) {
+                    if (call !== chamadaVinculos || call.isCanceled) return
+
+                    Log.d(tag, "Resposta HTTP da consulta de vínculos: ${response.code()}")
+
+                    if (response.isSuccessful && response.body()?.status == true) {
+                        val jornadas = response.body()?.response?.jornadas.orEmpty()
+                        Log.d(tag, "Total de jornadas retornadas: ${jornadas.size}")
+
+                        val jornadaAtiva = jornadas.firstOrNull { jornada ->
+                            jornada.isAtivo == 1 &&
+                                    jornada.etapas.any { etapa ->
+                                        etapa.vinculos.any { vinculo ->
+                                            vinculo.encerrado == 0 &&
+                                                    vinculo.status in listOf("em_andamento", "concluida")
+                                        }
+                                    }
+                        }
+
+                        val possuiVinculoAtivo = jornadaAtiva != null
+                        _bancoSelecionado.value = possuiVinculoAtivo
+
+                        if (possuiVinculoAtivo) {
+                            Log.i(
+                                tag,
+                                "Vínculo ativo encontrado (Instituição ID: ${jornadaAtiva?.instituicao?.id}). Ocultando card de seleção.",
+                            )
+                        } else {
+                            Log.i(tag, "Nenhum vínculo ativo encontrado. Exibindo card de seleção de banco.")
+                        }
+                    } else {
+                        val erroApi = response.errorBody()?.string().orEmpty()
+                        Log.w(tag, "Sem vínculos ativos ou retorno vazio (HTTP ${response.code()}): $erroApi")
+                        _bancoSelecionado.value = false
+                    }
+                }
+
+                override fun onFailure(
+                    call: Call<VinculoEtapaDoadoraResponse>,
+                    t: Throwable,
+                ) {
+                    if (call !== chamadaVinculos || call.isCanceled) return
+                    Log.e(tag, "Falha de rede ao verificar banco selecionado: ${t.message}", t)
+                }
+            },
+        )
+    }
+
     override fun onCleared() {
         chamadaCampanhas?.cancel()
         chamadaDoadora?.cancel()
+        chamadaVinculos?.cancel()
         super.onCleared()
     }
 }

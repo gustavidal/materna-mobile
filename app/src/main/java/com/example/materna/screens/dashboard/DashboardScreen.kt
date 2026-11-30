@@ -1,5 +1,6 @@
 package com.example.materna.screens.dashboard
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -112,7 +113,10 @@ fun DashboardScreen(
         if (!bancoSelecionado) {
             DashboardHighlightCard(
                 onClick = {
-                    //                    TODO: Navegar para seleção do banco
+                    Log.d("DashboardUI", "Clique no card 'Escolha seu Banco de Leite' -> navegando para servicos")
+                    navController.navigate("servicos") {
+                        launchSingleTop = true
+                    }
                 },
             )
         }
@@ -151,7 +155,10 @@ fun DashboardScreen(
             icon = painterResource(R.drawable.ic_book),
             iconColor = colorResource(R.color.main_pink),
             onClick = {
-                //                TODO: Navegar para conteúdos educativos
+                Log.d("DashboardUI", "Clique no card 'Aprender' -> navegando para aprender")
+                navController.navigate("aprender") {
+                    launchSingleTop = true
+                }
             },
         )
 

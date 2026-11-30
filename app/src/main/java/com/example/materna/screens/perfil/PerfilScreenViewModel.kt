@@ -100,7 +100,9 @@ class PerfilScreenViewModel(
                         if (response.isSuccessful &&
                             resultado?.status == true
                         ) {
-                            _fotoPerfil.value = resultado.response?.foto ?: url
+                            val novaFoto = resultado.response?.foto ?: url
+                            _fotoPerfil.value = novaFoto
+                            _doadora.value = _doadora.value?.copy(foto = novaFoto)
                             _mensagemErro.value = null
                             Log.i("PerfilFoto", "Foto atualizada no Materna")
                         } else {
@@ -268,7 +270,7 @@ class PerfilScreenViewModel(
                 val preset = "materna-perfis"
                     .toRequestBody("text/plain".toMediaTypeOrNull())
 
-                CloudinaryRetrofitFactory().getCloudinaryService()
+                CloudinaryRetrofitFactory.getCloudinaryService()
                     .enviarImagem(arquivo, preset)
                     .enqueue(object : Callback<CloudinaryUploadResponse> {
                         override fun onResponse(

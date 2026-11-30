@@ -96,9 +96,9 @@ fun QuestionarioScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(colorResource(R.color.background_cream))
             .verticalScroll(rememberScrollState())
-            .padding(24.dp)
-            .background(colorResource(R.color.background_cream)),
+            .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Text(

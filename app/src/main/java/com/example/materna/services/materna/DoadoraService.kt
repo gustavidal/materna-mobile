@@ -8,6 +8,7 @@ import com.example.materna.models.responses.AtualizarDoadoraResponse
 import com.example.materna.models.responses.AtualizarFotoResponse
 import com.example.materna.models.responses.CadastroDoadoraResponse
 import com.example.materna.models.responses.PerfilDoadoraResponse
+import okhttp3.ResponseBody
 import retrofit2.Call
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -25,11 +26,10 @@ interface DoadoraService {
     ): Call<CadastroDoadoraResponse>
 
     @Headers("Content-Type: application/json")
-    @PATCH("doadora/senha/{id}")
+    @PATCH("doadora/senha")
     fun redefinirSenha(
-        @Path("id") idDoadora: Int,
         @Body request: RedefinirSenhaRequest
-    ): Call<Void>
+    ): Call<ResponseBody>
 
     @Headers("Content-Type: application/json")
     @PUT("doadora/{id}")

@@ -16,9 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -48,8 +50,6 @@ import com.example.materna.components.JornadaFinalizada
 import com.example.materna.components.JornadaProgressCard
 import com.example.materna.components.JornadaTimeline
 import com.example.materna.models.domain.JornadaStatus
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,6 +87,10 @@ fun JornadaScreen(
     val primeiraEtapaConcluida = etapas
         .firstOrNull { it.id == "conheca_doacao" }
         ?.status == JornadaStatus.CONCLUIDA
+
+    val possuiEtapaConcluida = etapas.any {
+        it.status == JornadaStatus.CONCLUIDA
+    }
 
     var mostrarAvisoSaida by remember {
         mutableStateOf(false)
@@ -407,7 +411,7 @@ fun JornadaScreen(
                         Text(
                             text = erro,
                             fontSize = 13.sp,
-                            color = androidx.compose.ui.graphics.Color.Red
+                            color = colorResource(R.color.red)
                         )
                     }
                 }
@@ -428,7 +432,7 @@ fun JornadaScreen(
                     ) {
                         Text(
                             text = "Continuar jornada",
-                            color = colorResource(R.color.main_pink),
+                            color = colorResource(R.color.main_text_color),
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center
                         )
@@ -436,14 +440,25 @@ fun JornadaScreen(
 
                     TextButton(
                         onClick = {
-                            jornadaScreenViewModel.cancelarJornada()
+                            mostrarDialogoCancelamento = false
+
+                            if (!possuiEtapaConcluida) {
+                                navController.navigate("dashboard") {
+                                    popUpTo("jornada/{id_instituicao}") {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                jornadaScreenViewModel.cancelarJornada()
+                            }
                         },
                         enabled = !cancelandoJornada,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = "Sim, cancelar",
-                            color = colorResource(R.color.main_text_color),
+                            color = colorResource(R.color.red),
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center
                         )
@@ -506,6 +521,8 @@ fun JornadaScreen(
 
     if (mostrarAvisoSaida) {
         AlertDialog(
+            shape = RoundedCornerShape(20.dp),
+            containerColor = colorResource(R.color.white),
             onDismissRequest = {
                 mostrarAvisoSaida = false
             },
@@ -517,9 +534,7 @@ fun JornadaScreen(
             },
             text = {
                 Text(
-                    text = "Você ainda não concluiu a primeira etapa. " +
-                            "Se sair agora, sua jornada não estará vinculada " +
-                            "à instituição selecionada."
+                    text = "Você ainda não concluiu a primeira etapa. Se sair agora, sua jornada não estará vinculada à instituição selecionada."
                 )
             },
             confirmButton = {
@@ -530,19 +545,17 @@ fun JornadaScreen(
                 ) {
                     Text(
                         text = "Sair mesmo assim",
-                        color = colorResource(R.color.main_pink)
+                        color = colorResource(R.color.main_text_color)
                     )
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = {
-
-                    }
+                    onClick = {}
                 ) {
                     Text(
                         text = "Continuar jornada",
-                        color = colorResource(R.color.main_text_color)
+                        color = colorResource(R.color.main_pink)
                     )
                 }
             }
@@ -571,6 +584,8 @@ fun JornadaScreen(
         }
 
         AlertDialog(
+            shape = RoundedCornerShape(20.dp),
+            containerColor = colorResource(R.color.white),
             onDismissRequest = sairDaJornada,
 
             icon = {
@@ -648,14 +663,10 @@ fun JornadaScreen(
                     }
                 }
             },
-
             properties = DialogProperties(
                 dismissOnBackPress = true,
                 dismissOnClickOutside = false
-            ),
-
-            shape = RoundedCornerShape(24.dp),
-            containerColor = colorResource(R.color.white)
+            )
         )
     }
 

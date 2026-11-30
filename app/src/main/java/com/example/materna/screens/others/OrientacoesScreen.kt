@@ -1,5 +1,6 @@
 package com.example.materna.screens.others
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -92,30 +94,37 @@ fun OrientacoesScreen(
     progressoDao: JornadaLocalProgressDao,
     onVoltar: () -> Unit,
     onConcluir: () -> Unit,
+    modoLeituraLivre: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
 
-    val podeSalvar = idDoadora != null && idDoadora > 0 && idJornada != null && idJornada > 0
+    val podeSalvar = !modoLeituraLivre && idDoadora != null && idDoadora > 0 && idJornada != null && idJornada > 0
+
+    // Estado local apenas para o modo leitura livre (quando não salva no Room)
+    val visualizadosLivre = remember { mutableStateMapOf<String, Boolean>() }
 
     val progresso by
-        remember(idDoadora, idJornada, podeSalvar) {
-                if (podeSalvar) {
-                    progressoDao.observarProgresso(
-                        idDoadora = requireNotNull(idDoadora),
-                        idJornada = requireNotNull(idJornada),
-                    )
-                } else {
-                    flowOf(emptyList())
-                }
-            }
-            .collectAsState(initial = emptyList())
+    remember(idDoadora, idJornada, podeSalvar) {
+        if (podeSalvar) {
+            progressoDao.observarProgresso(
+                idDoadora = requireNotNull(idDoadora),
+                idJornada = requireNotNull(idJornada),
+            )
+        } else {
+            flowOf(emptyList())
+        }
+    }
+        .collectAsState(initial = emptyList())
 
-    val topicosVisualizados =
+    val topicosVisualizados = if (modoLeituraLivre) {
+        visualizadosLivre.filterValues { it }.keys
+    } else {
         progresso
             .filter { it.concluida && it.idEtapa.startsWith("orientacoes_") }
             .map { it.idEtapa.removePrefix("orientacoes_") }
             .toSet()
+    }
 
     val todosVisualizados = orientacoes.all {
         it.id in topicosVisualizados
@@ -132,7 +141,10 @@ fun OrientacoesScreen(
     ) {
         Text(
             text = "‹  Voltar",
-            modifier = Modifier.clickable { onVoltar() },
+            modifier = Modifier.clickable {
+                Log.d("OrientacoesUI", "Voltando da tela de orientações (modoLeituraLivre=$modoLeituraLivre)")
+                onVoltar()
+            },
             color = colorResource(R.color.main_text_color),
         )
 
@@ -143,18 +155,20 @@ fun OrientacoesScreen(
             color = colorResource(R.color.main_text_color),
         )
 
-        Text(
-            text = "Etapa 2",
-            fontSize = 13.sp,
-            color = colorResource(R.color.secundary_gray),
-        )
+        if (!modoLeituraLivre) {
+            Text(
+                text = "Etapa 2",
+                fontSize = 13.sp,
+                color = colorResource(R.color.secundary_gray),
+            )
+        }
 
         Spacer(modifier = Modifier.padding(8.dp))
 
         Text(
             text =
                 "Toque em cada tema para ler as orientações " +
-                    "completas sobre a coleta e a doação do leite humano.",
+                        "completas sobre a coleta e a doação do leite humano.",
             fontSize = 14.sp,
             color = colorResource(R.color.main_text_color),
         )
@@ -164,7 +178,11 @@ fun OrientacoesScreen(
                 orientacao = orientacao,
                 visualizado = orientacao.id in topicosVisualizados,
                 onVisualizar = {
-                    if (podeSalvar) {
+                    if (modoLeituraLivre) {
+                        Log.d("OrientacoesUI", "Tópico visualizado em modo leitura livre: ${orientacao.id}")
+                        visualizadosLivre[orientacao.id] = true
+                    } else if (podeSalvar) {
+                        Log.d("OrientacoesUI", "Salvando leitura do tópico ${orientacao.id} na jornada $idJornada")
                         scope.launch {
                             progressoDao.salvarConclusao(
                                 JornadaLocalProgress(
@@ -179,31 +197,37 @@ fun OrientacoesScreen(
             )
         }
 
-        Button(
-            onClick = {
-                if (podeSalvar && todosVisualizados) {
-                    scope.launch {
-                        progressoDao.salvarConclusao(
-                            JornadaLocalProgress(
-                                idDoadora = requireNotNull(idDoadora),
-                                idJornada = requireNotNull(idJornada),
-                                idEtapa = "orientacoes",
-                            ),
-                        )
+        if (!modoLeituraLivre) {
+            Button(
+                onClick = {
+                    if (podeSalvar && todosVisualizados) {
+                        Log.i("OrientacoesUI", "Concluindo etapa de orientações da jornada $idJornada")
+                        scope.launch {
+                            progressoDao.salvarConclusao(
+                                JornadaLocalProgress(
+                                    idDoadora = requireNotNull(idDoadora),
+                                    idJornada = requireNotNull(idJornada),
+                                    idEtapa = "orientacoes",
+                                ),
+                            )
 
-                        onConcluir()
+                            onConcluir()
+                        }
                     }
-                }
-            },
-            enabled = todosVisualizados,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors =
-                ButtonDefaults.buttonColors(
-                    containerColor = colorResource(R.color.main_pink),
-                ),
-        ) {
-            Text("Concluir orientações")
+                },
+                enabled = todosVisualizados,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = colorResource(R.color.main_pink),
+                    ),
+            ) {
+                Text(
+                    text = "Concluir orientações",
+                    color = colorResource(R.color.white),
+                )
+            }
         }
     }
 }

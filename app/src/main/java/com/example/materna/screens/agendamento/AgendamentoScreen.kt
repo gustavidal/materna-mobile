@@ -256,7 +256,6 @@ fun AgendamentoScreen(
         val agendamento = agendamentoExistente
 
         if (agendamento != null) {
-
             Column(
                 modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
             ) {
@@ -270,12 +269,21 @@ fun AgendamentoScreen(
                     },
                     cancelamentoHabilitado =
                         !isCancelandoAgendamento &&
-                            !isBuscandoHorarios &&
-                            !isLoading &&
-                            mensagemErro == null &&
-                            erroCancelamento == null,
+                                !isBuscandoHorarios &&
+                                !isLoading &&
+                                mensagemErro == null,
                     isCancelando = isCancelandoAgendamento,
                 )
+
+                erroCancelamento?.let { erro ->
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = erro,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 13.sp,
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(24.dp))
             }

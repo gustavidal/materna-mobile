@@ -153,7 +153,7 @@ fun DocumentoEtapa(
                 3 -> {
                     DocumentoStatusCard(
                         titulo = "Documento recusado",
-                        descricao = "Seu documento não foi aprovado pela instituição.",
+                        descricao = "Seu documento não foi aprovado pela instituição. Envie um novo arquivo abaixo.",
                         corTexto = R.color.error_red,
                         corFundo = R.color.pink_beige,
                         motivoRecusa = documentoAtual.motivoRecusa
@@ -178,7 +178,7 @@ fun DocumentoEtapa(
                         val uri = Uri.parse(documentoAtual.documento)
 
                         if (
-                            uri.scheme != "https" ||
+                            uri.scheme !in listOf("https", "http") ||
                             uri.host.isNullOrBlank()
                         ) {
                             Toast.makeText(
@@ -187,12 +187,7 @@ fun DocumentoEtapa(
                                 Toast.LENGTH_SHORT
                             ).show()
                         } else {
-                            val intent = Intent(
-                                Intent.ACTION_VIEW,
-                                uri
-                            )
-
-                            context.startActivity(intent)
+                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                         }
                     } catch (e: ActivityNotFoundException) {
                         Toast.makeText(
@@ -206,14 +201,21 @@ fun DocumentoEtapa(
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text(
-                    text = "Visualizar documento",
+                    text = if (documentoAtual.idStatusDocumento == 3) {
+                        "Visualizar documento recusado"
+                    } else {
+                        "Visualizar documento"
+                    },
                     color = colorResource(R.color.main_pink),
                     fontWeight = FontWeight.SemiBold
                 )
             }
         }
 
-        return
+        // Só encerra o componente se não houver recusa; se foi recusado (3), libera novo envio abaixo
+        if (documentoAtual.idStatusDocumento != 3) {
+            return
+        }
     }
 
     Column(

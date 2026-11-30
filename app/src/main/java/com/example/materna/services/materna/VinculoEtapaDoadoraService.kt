@@ -3,6 +3,7 @@ package com.example.materna.services.materna
 import com.example.materna.models.requests.CancelarJornadaRequest
 import com.example.materna.models.requests.ConcluirEtapaRequest
 import com.example.materna.models.requests.CriarVinculoEtapaRequest
+import com.example.materna.models.responses.CancelarJornadaResponse
 import com.example.materna.models.responses.CriarVinculoEtapaResponse
 import com.example.materna.models.responses.VinculoEtapaDoadoraResponse
 import okhttp3.ResponseBody
@@ -39,5 +40,5 @@ interface VinculoEtapaDoadoraService {
     fun cancelarJornada(
         @Path("id") idVinculo: Int,
         @Body request: CancelarJornadaRequest
-    ): Call<ResponseBody>
+    ): Call<CancelarJornadaResponse>
 }

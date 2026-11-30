@@ -14,6 +14,7 @@ import com.example.materna.models.requests.CancelarJornadaRequest
 import com.example.materna.models.requests.ConcluirEtapaRequest
 import com.example.materna.models.requests.CriarVinculoEtapaRequest
 import com.example.materna.models.requests.EnviarDocumentoRequest
+import com.example.materna.models.responses.CancelarJornadaResponse
 import com.example.materna.models.responses.CriarVinculoEtapaResponse
 import com.example.materna.models.responses.DocumentoDoadoraResponse
 import com.example.materna.models.responses.DocumentoResponse
@@ -984,11 +985,14 @@ class JornadaScreenViewModel(
                         .orEmpty()
                         .any { jornada ->
                             jornada.id == idJornada &&
-                                jornada.instituicao.id == idInstituicao &&
-                                jornada.etapas.any { etapa ->
-                                    etapa.id == idEtapa &&
-                                        etapa.vinculos.isNotEmpty()
-                                }
+                                    jornada.instituicao.id == idInstituicao &&
+                                    jornada.etapas.any { etapa ->
+                                        etapa.id == idEtapa &&
+                                                etapa.vinculos.any { vinculo ->
+                                                    vinculo.encerrado == 0 &&
+                                                            vinculo.status in listOf("em_andamento", "concluida")
+                                                }
+                                    }
                         }
 
                     val etapasDaJornada = response.body()
@@ -1162,6 +1166,14 @@ class JornadaScreenViewModel(
             return
         }
 
+        val documentoAtualEtapa = _documentosPorEtapa.value.orEmpty()[etapaId]
+        val possuiDocumentoAtivoOuAprovado = (documentoAtualEtapa != null && documentoAtualEtapa.idStatusDocumento != 3) || (_documentosEnviados.value.orEmpty().containsKey(etapaId) && documentoAtualEtapa?.idStatusDocumento != 3)
+
+        if (possuiDocumentoAtivoOuAprovado) {
+            finalizarRegistroDocumento(etapaId, "Esta etapa já possui um documento registrado.")
+            return
+        }
+
         val idEtapa = obterIdEtapaReal(etapaId)
 
         val etapa = _etapas.value?.firstOrNull {
@@ -1267,6 +1279,75 @@ class JornadaScreenViewModel(
         return vinculo.encerrado == 0 &&
                 vinculo.status == "em_andamento" &&
                 vinculo.dataConclusao.isNullOrBlank()
+    }
+
+    private fun obterVinculoCancelavel(
+        onSucesso: (Int?) -> Unit,
+        onErro: (String) -> Unit
+    ) {
+        val idDoadora = idDoadoraAtual
+        val idJornada = idJornadaAtual
+        val idInstituicao = idInstituicaoSelecionada
+
+        if (idDoadora == null || idJornada == null || idInstituicao == null) {
+            onErro("Não foi possível identificar a jornada.")
+            return
+        }
+
+        val service = MaternaRetrofitFactory(applicationContext)
+            .getVinculoEtapaDoadoraService()
+
+        service.buscarVinculosDoadora(idDoadora)
+            .enqueue(object : Callback<VinculoEtapaDoadoraResponse> {
+
+                override fun onResponse(
+                    call: Call<VinculoEtapaDoadoraResponse>,
+                    response: Response<VinculoEtapaDoadoraResponse>
+                ) {
+                    val body = response.body()
+
+                    if (!response.isSuccessful || body?.status != true) {
+                        onErro(
+                            "Não foi possível consultar os vínculos " +
+                                    "(HTTP ${response.code()})."
+                        )
+                        return
+                    }
+
+                    val vinculo = body.response
+                        ?.jornadas
+                        .orEmpty()
+                        .firstOrNull {
+                            it.id == idJornada &&
+                                    it.instituicao.id == idInstituicao
+                        }
+                        ?.etapas
+                        .orEmpty()
+                        .flatMap { it.vinculos }
+                        .filter { it.encerrado == 0 }
+                        .maxByOrNull { it.id }
+
+                    Log.d(
+                        "JORNADA_CANCELAMENTO",
+                        "Vínculo cancelável: ${vinculo?.id}"
+                    )
+
+                    onSucesso(vinculo?.id)
+                }
+
+                override fun onFailure(
+                    call: Call<VinculoEtapaDoadoraResponse>,
+                    t: Throwable
+                ) {
+                    Log.e(
+                        "JORNADA_CANCELAMENTO",
+                        "Erro ao consultar vínculos",
+                        t
+                    )
+
+                    onErro("Falha de conexão ao consultar os vínculos.")
+                }
+            })
     }
 
     private fun obterVinculoEtapa(
@@ -1509,15 +1590,14 @@ class JornadaScreenViewModel(
     private fun avancarEtapaDocumento(etapaId: String) {
         val tag = "JORNADA_DOCUMENTO"
 
-        val etapa = _etapas.value.orEmpty()
-            .firstOrNull { it.id == etapaId }
+        val etapa = _etapas.value.orEmpty().firstOrNull { it.id == etapaId } ?: return
 
         if (
-            etapa == null ||
             etapa.status != JornadaStatus.ATUAL ||
             etapa.isSolicitaArquivo != 1 ||
             etapa.isRepetivel != 0 ||
-            etapa.isPrecisaAprovacao != 0
+            etapa.isPrecisaAprovacao != 0 ||
+            etapa.isAgendavel != 0 // Impede avanço automático se a etapa também exigir agendamento
         ) {
             Log.w(tag, "Etapa não elegível para avanço automático.")
             return
@@ -1951,7 +2031,8 @@ class JornadaScreenViewModel(
             !etapa.id.startsWith("instituicao_") ||
             etapa.status != JornadaStatus.ATUAL ||
             etapa.isObrigatorio != 0 ||
-            etapa.isRepetivel != 0
+            etapa.isRepetivel != 0 ||
+            etapa.isAgendavel != 0
         ) {
             Log.w(tag, "Esta etapa não pode ser pulada.")
             return
@@ -1988,63 +2069,110 @@ class JornadaScreenViewModel(
 
         val idDoadora = idDoadoraAtual
 
-        val etapaAtual = _etapas.value.orEmpty()
-            .firstOrNull {
-                it.status == JornadaStatus.ATUAL &&
-                        it.id.startsWith("instituicao_")
-            }
-
-        val idEtapa = etapaAtual?.id?.let {
-            obterIdEtapaReal(it)
-        } ?: idPrimeiraEtapaReal
-
-        if (idDoadora == null || idEtapa == null) {
+        if (idDoadora == null) {
             _erroCancelamento.value =
-                "Não foi possível identificar a jornada."
-
-            Log.e(tag, "Dados da jornada incompletos.")
+                "Não foi possível identificar a doadora."
             return
         }
 
         _cancelandoJornada.value = true
 
-        Log.d(tag, "Buscando vínculo da etapa: $idEtapa")
+        Log.d(tag, "Buscando vínculo cancelável da jornada.")
 
-        obterVinculoEtapa(
-            idEtapa = idEtapa,
-
+        obterVinculoCancelavel(
             onSucesso = { idVinculo ->
                 if (idVinculo == null) {
                     _cancelandoJornada.value = false
                     _erroCancelamento.value =
-                        "Nenhum vínculo ativo encontrado."
+                        "Nenhum vínculo aberto encontrado nesta jornada."
 
-                    Log.e(tag, "Vínculo não encontrado.")
+                    Log.e(tag, "Nenhum vínculo cancelável encontrado.")
                 } else {
                     solicitarCancelamentoJornada(
                         idVinculo = idVinculo,
                         idDoadora = idDoadora
                     )
                 }
-
-                Log.d(tag, "Vínculo recuperado: $idVinculo")
             },
-
             onErro = { erro ->
                 _cancelandoJornada.value = false
                 _erroCancelamento.value = erro
-
                 Log.e(tag, erro)
-            },
-
-            // A jornada já foi encerrada no servidor: só falta limpar o progresso local
-            onSemJornadaAtiva = {
-                Log.w(tag, "Nenhuma jornada ativa no servidor. Limpando progresso local.")
-
-                cancelamentoConfirmadoApi = true
-                finalizarCancelamentoLocal()
             }
         )
+    }
+
+    private fun verificarCancelamentoNaApi(
+        idDoadora: Int,
+        idJornada: Int,
+        onSucesso: () -> Unit,
+        onErro: (String) -> Unit
+    ) {
+        val service = MaternaRetrofitFactory(applicationContext)
+            .getVinculoEtapaDoadoraService()
+
+        service.buscarVinculosDoadora(idDoadora)
+            .enqueue(object : Callback<VinculoEtapaDoadoraResponse> {
+
+                override fun onResponse(
+                    call: Call<VinculoEtapaDoadoraResponse>,
+                    response: Response<VinculoEtapaDoadoraResponse>
+                ) {
+                    if (response.code() == 404) {
+                        Log.d(
+                            "JORNADA_CANCELAMENTO",
+                            "Nenhuma jornada ativa encontrada."
+                        )
+                        onSucesso()
+                        return
+                    }
+
+                    val body = response.body()
+
+                    if (!response.isSuccessful || body?.status != true) {
+                        onErro(
+                            "Não foi possível verificar o cancelamento " +
+                                    "(HTTP ${response.code()})."
+                        )
+                        return
+                    }
+
+                    val jornadaAindaAtiva = body.response
+                        ?.jornadas
+                        .orEmpty()
+                        .any { jornada ->
+                            jornada.id == idJornada &&
+                                    jornada.etapas.any { etapa ->
+                                        etapa.vinculos.any { vinculo ->
+                                            vinculo.encerrado == 0
+                                        }
+                                    }
+                        }
+
+                    if (jornadaAindaAtiva) {
+                        onErro(
+                            "A jornada ainda possui vínculos abertos."
+                        )
+                    } else {
+                        onSucesso()
+                    }
+                }
+
+                override fun onFailure(
+                    call: Call<VinculoEtapaDoadoraResponse>,
+                    t: Throwable
+                ) {
+                    Log.e(
+                        "JORNADA_CANCELAMENTO",
+                        "Erro ao verificar cancelamento",
+                        t
+                    )
+
+                    onErro(
+                        "Falha de conexão ao verificar o cancelamento."
+                    )
+                }
+            })
     }
 
     private fun solicitarCancelamentoJornada(
@@ -2052,55 +2180,93 @@ class JornadaScreenViewModel(
         idDoadora: Int
     ) {
         val tag = "JORNADA_CANCELAMENTO"
+        val idJornadaEsperada = idJornadaAtual
+
+        if (idJornadaEsperada == null) {
+            _cancelandoJornada.value = false
+            _erroCancelamento.value = "Não foi possível identificar a jornada."
+            return
+        }
 
         val request = CancelarJornadaRequest(
             idDoadora = idDoadora
         )
 
-        Log.d(tag, "Iniciando cancelamento da jornada.")
-        Log.d(tag, "ID do vínculo: $idVinculo")
+        Log.d(tag, "Iniciando cancelamento.")
+        Log.d(tag, "Vínculo: $idVinculo")
+        Log.d(tag, "Doadora: $idDoadora")
+        Log.d(tag, "Jornada: $idJornadaEsperada")
 
         MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
             .cancelarJornada(idVinculo, request)
-            .enqueue(object : Callback<ResponseBody> {
+            .enqueue(object : Callback<CancelarJornadaResponse> {
 
                 override fun onResponse(
-                    call: Call<ResponseBody>,
-                    response: Response<ResponseBody>
+                    call: Call<CancelarJornadaResponse>,
+                    response: Response<CancelarJornadaResponse>
                 ) {
                     Log.d(tag, "HTTP: ${response.code()}")
                     Log.d(tag, "URL: ${call.request().url}")
 
-                    if (response.isSuccessful) {
-                        val retorno = response.body()?.string()
+                    val body = response.body()
 
-                        Log.i(tag, "Resposta: $retorno")
-                        Log.i(tag, "Jornada cancelada com sucesso.")
-
-                        cancelamentoConfirmadoApi = true
-
-                        finalizarCancelamentoLocal()
-                    } else {
+                    if (!response.isSuccessful || body == null) {
                         val erro = response.errorBody()?.string()
 
-                        Log.e(tag, "Erro: $erro")
+                        Log.e(tag, "Falha no cancelamento: $erro")
 
                         _cancelandoJornada.value = false
                         _erroCancelamento.value = "Não foi possível cancelar a jornada."
+
+                        return
                     }
+
+                    val dados = body.response
+
+                    val respostaValida = body.status &&
+                                body.statusCode == response.code() &&
+                                dados != null &&
+                                dados.idDoadora == idDoadora &&
+                                dados.idJornada == idJornadaEsperada &&
+                                dados.registrosEncerrados > 0
+
+                    if (!respostaValida) {
+                        Log.e(tag, "Resposta inválida do cancelamento: $body")
+
+                        _cancelandoJornada.value = false
+                        _erroCancelamento.value = body.message ?: "O servidor não confirmou o cancelamento."
+
+                        return
+                    }
+
+                    Log.i(tag, "Cancelamento confirmado. Registros encerrados: ${dados.registrosEncerrados}")
+
+                    cancelamentoConfirmadoApi = true
+
+                    verificarCancelamentoNaApi(
+                        idDoadora = idDoadora,
+                        idJornada = idJornadaEsperada,
+                        onSucesso = {
+                            Log.i(tag, "Cancelamento confirmado também pela consulta de vínculos.")
+                            finalizarCancelamentoLocal()
+                        },
+                        onErro = { erro ->
+                            Log.e(tag, erro)
+
+                            _cancelandoJornada.value = false
+                            _erroCancelamento.value = "$erro O cancelamento foi confirmado pelo servidor. Tente atualizar a verificação."
+                        }
+                    )
                 }
 
                 override fun onFailure(
-                    call: Call<ResponseBody>,
+                    call: Call<CancelarJornadaResponse>,
                     t: Throwable
                 ) {
                     _cancelandoJornada.value = false
-
-                    _erroCancelamento.value =
-                        "Falha de conexão ao cancelar a jornada."
-
-                    Log.e(tag, "Falha na requisição", t)
+                    _erroCancelamento.value = "Falha de conexão ao cancelar a jornada."
+                    Log.e(tag, "Falha na requisição de cancelamento.", t)
                 }
             })
     }
@@ -2165,6 +2331,8 @@ class JornadaScreenViewModel(
 
         // Progresso
         etapasInstitucionaisConcluidas = emptySet()
+        ciclosRestantesPorEtapa = emptyMap()
+        _dataFinalizacao.value = null
         _etapas.value = emptyList()
         _progresso.value = 0
         _nomeInstituicao.value = ""

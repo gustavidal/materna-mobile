@@ -7,12 +7,15 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import com.example.materna.models.requests.AgendamentoRequest
 import com.example.materna.models.requests.CancelarAgendamentoRequest
+import com.example.materna.models.responses.AgendamentoDoadoraItem
 import com.example.materna.models.responses.AgendamentoResponse
+import com.example.materna.models.responses.AgendamentosDoadoraResponse
 import com.example.materna.models.responses.CancelarAgendamentoResponse
 import com.example.materna.models.responses.HorarioAgenda
 import com.example.materna.models.responses.HorariosAgendaResponse
 import com.example.materna.services.materna.MaternaRetrofitFactory
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import retrofit2.Call
 import retrofit2.Callback
@@ -46,6 +49,9 @@ class AgendamentoScreenViewModel : ViewModel() {
     private val _agendamentoExistente = MutableLiveData<HorarioAgenda?>(null)
     val agendamentoExistente: LiveData<HorarioAgenda?> = _agendamentoExistente
 
+    private val _agendamentosDoadora = MutableLiveData<List<AgendamentoDoadoraItem>>(emptyList())
+    val agendamentosDoadora: LiveData<List<AgendamentoDoadoraItem>> = _agendamentosDoadora
+
     private val _isBuscandoHorarios = MutableLiveData(false)
     val isBuscandoHorarios: LiveData<Boolean> = _isBuscandoHorarios
 
@@ -56,117 +62,99 @@ class AgendamentoScreenViewModel : ViewModel() {
     val erroCancelamento: LiveData<String?> = _erroCancelamento
 
     private var consultaHorariosAtual: Call<HorariosAgendaResponse>? = null
-
+    private var consultaAgendamentosAtual: Call<AgendamentosDoadoraResponse>? = null
     private var consultaHorariosConcluida = false
-
     private var requisicaoAgendamentoAtual: Call<AgendamentoResponse>? = null
-
     private var requisicaoCancelamentoAtual: Call<CancelarAgendamentoResponse>? = null
 
-    fun configurarTipoColeta(idColeta: Int) {
-        val tipos =
-            when (idColeta) {
-                1 -> listOf("domiciliar")
-                2 -> listOf("presencial")
-                3 -> listOf("presencial", "domiciliar")
-                else -> emptyList()
+    private fun isHorarioLivre(item: HorarioAgenda): Boolean {
+        return item.disponivel == 1 &&
+                item.isProximo == 1 &&
+                (item.idAgendamento == null || item.idStatus in listOf(3, 4))
+    }
+
+    private fun extrairDataIso(dataBruta: String): String? {
+        return runCatching {
+            if (dataBruta.contains("T")) {
+                Instant.parse(dataBruta)
+                    .atZone(ZoneId.of("America/Sao_Paulo"))
+                    .toLocalDate()
+                    .toString()
+            } else {
+                LocalDate.parse(dataBruta.take(10)).toString()
             }
+        }.getOrNull()
+    }
+
+    fun configurarTipoColeta(idColeta: Int) {
+        val tipos = when (idColeta) {
+            1 -> listOf("domiciliar")
+            2 -> listOf("presencial")
+            3 -> listOf("presencial", "domiciliar")
+            else -> emptyList()
+        }
 
         if (_tiposPermitidos.value == tipos) return
 
         _tiposPermitidos.value = tipos
-
         _tipoAtendimento.value = tipos.singleOrNull().orEmpty()
         _dataSelecionada.value = null
         _horarioSelecionado.value = null
-
         validarFormulario()
-
-        Log.d(
-            "AGENDAMENTO_COLETA",
-            "ID coleta: $idColeta | " +
-                "Permitidos: $tipos | " +
-                "Selecionado: ${_tipoAtendimento.value}",
-        )
     }
 
     fun onTipoAtendimentoChanged(tipo: String) {
         if (tipo !in _tiposPermitidos.value.orEmpty()) return
-
         if (_tipoAtendimento.value == tipo) return
 
         _tipoAtendimento.value = tipo
         _dataSelecionada.value = null
         _horarioSelecionado.value = null
-
         validarFormulario()
     }
 
     fun onDataChanged(data: String) {
         if (_dataSelecionada.value == data) return
-
         _dataSelecionada.value = data
         _horarioSelecionado.value = null
-
         validarFormulario()
     }
 
     fun onHorarioChanged(idHorario: Int) {
-        if (!consultaHorariosConcluida) return
-        if (_isBuscandoHorarios.value == true) return
-        if (_isLoading.value == true) return
-        if (_agendamentoExistente.value != null) return
-        if (_mensagemErro.value != null) return
-        if (_dataSelecionada.value.isNullOrBlank()) return
+        if (!consultaHorariosConcluida ||
+            _isBuscandoHorarios.value == true ||
+            _isLoading.value == true ||
+            _agendamentoExistente.value != null ||
+            _mensagemErro.value != null ||
+            _dataSelecionada.value.isNullOrBlank()
+        ) return
 
-        val horarioValido =
-            _horarios.value.orEmpty().any {
-                it.idHorario == idHorario &&
-                    it.disponivel == 1 &&
-                    it.isProximo == 1 &&
-                    it.idAgendamento == null &&
-                    it.idDoadora == null
-            }
-
-        if (!horarioValido) {
-            Log.w(
-                "AGENDAMENTO_VALIDACAO",
-                "Tentativa de selecionar um horário inválido.",
-            )
-            return
+        val horarioValido = _horarios.value.orEmpty().any {
+            it.idHorario == idHorario && isHorarioLivre(it)
         }
 
-        _horarioSelecionado.value = idHorario
+        if (!horarioValido) return
 
+        _horarioSelecionado.value = idHorario
         validarFormulario()
     }
 
     private fun validarFormulario() {
         val idHorario = _horarioSelecionado.value
-
-        val horarioValido =
-            _horarios.value.orEmpty().any {
-                it.idHorario == idHorario &&
-                    it.disponivel == 1 &&
-                    it.isProximo == 1 &&
-                    it.idAgendamento == null &&
-                    it.idDoadora == null
-            }
+        val horarioValido = _horarios.value.orEmpty().any {
+            it.idHorario == idHorario && isHorarioLivre(it)
+        }
 
         _isFormularioValido.value =
             consultaHorariosConcluida &&
-                !_isBuscandoHorarios.value.orFalse() &&
-                !_isLoading.value.orFalse() &&
-                _mensagemErro.value == null &&
-                _agendamentoExistente.value == null &&
-                _tipoAtendimento.value in _tiposPermitidos.value.orEmpty() &&
-                !_dataSelecionada.value.isNullOrBlank() &&
-                horarioValido &&
-                !_isCancelandoAgendamento.value.orFalse()
-    }
-
-    private fun Boolean?.orFalse(): Boolean {
-        return this == true
+                    _isBuscandoHorarios.value != true &&
+                    _isLoading.value != true &&
+                    _mensagemErro.value == null &&
+                    _agendamentoExistente.value == null &&
+                    _tipoAtendimento.value in _tiposPermitidos.value.orEmpty() &&
+                    !_dataSelecionada.value.isNullOrBlank() &&
+                    horarioValido &&
+                    _isCancelandoAgendamento.value != true
     }
 
     fun testarBuscaHorarios(
@@ -179,9 +167,10 @@ class AgendamentoScreenViewModel : ViewModel() {
         preservarAgendamento: Boolean = false,
     ) {
         val tag = "AGENDAMENTO_API"
+        val appContext = context.applicationContext
 
         consultaHorariosAtual?.cancel()
-
+        consultaAgendamentosAtual?.cancel()
         consultaHorariosConcluida = false
 
         _isBuscandoHorarios.value = true
@@ -192,149 +181,159 @@ class AgendamentoScreenViewModel : ViewModel() {
         if (!preservarAgendamento) {
             _agendamentoExistente.value = null
         }
-
         validarFormulario()
 
-        Log.d(tag, "Buscando horários da instituição: $idInstituicao")
+        val retrofit = MaternaRetrofitFactory(appContext)
 
-        val requisicao =
-            MaternaRetrofitFactory(context.applicationContext)
-                .getHorarioService()
-                .buscarHorariosDisponiveis(
+        // 1. Consulta oficial dos agendamentos da doadora
+        val reqAgendamentos = retrofit
+            .getAgendamentoService()
+            .listarAgendamentosDoadora()
+        consultaAgendamentosAtual = reqAgendamentos
+
+        reqAgendamentos.enqueue(object : Callback<AgendamentosDoadoraResponse> {
+            override fun onResponse(
+                call: Call<AgendamentosDoadoraResponse>,
+                response: Response<AgendamentosDoadoraResponse>
+            ) {
+                if (call.isCanceled || consultaAgendamentosAtual != call) return
+                consultaAgendamentosAtual = null
+
+                val listaAgendamentos = if (response.isSuccessful && response.body()?.status == true) {
+                    response.body()?.response?.agendamento.orEmpty()
+                } else {
+                    emptyList()
+                }
+                _agendamentosDoadora.value = listaAgendamentos
+
+                // 2. Consulta dos horários livres da instituição (id_doadora = "null")
+                consultarHorariosLivres(
+                    retrofit = retrofit,
                     idInstituicao = idInstituicao,
-                    isProximo = true,
-                    idDoadora = idDoadora.toString(),
+                    idJornada = idJornada,
+                    idEtapa = idEtapa,
+                    idDoadora = idDoadora,
+                    idJornadaDoacao = idJornadaDoacao,
+                    agendamentosDoadora = listaAgendamentos,
+                    preservarAgendamento = preservarAgendamento,
+                    tag = tag
                 )
+            }
+
+            override fun onFailure(call: Call<AgendamentosDoadoraResponse>, t: Throwable) {
+                if (call.isCanceled || consultaAgendamentosAtual != call) return
+                consultaAgendamentosAtual = null
+
+                consultarHorariosLivres(
+                    retrofit = retrofit,
+                    idInstituicao = idInstituicao,
+                    idJornada = idJornada,
+                    idEtapa = idEtapa,
+                    idDoadora = idDoadora,
+                    idJornadaDoacao = idJornadaDoacao,
+                    agendamentosDoadora = emptyList(),
+                    preservarAgendamento = preservarAgendamento,
+                    tag = tag
+                )
+            }
+        })
+    }
+
+    private fun consultarHorariosLivres(
+        retrofit: MaternaRetrofitFactory,
+        idInstituicao: Int,
+        idJornada: Int,
+        idEtapa: Int,
+        idDoadora: Int,
+        idJornadaDoacao: Int,
+        agendamentosDoadora: List<AgendamentoDoadoraItem>,
+        preservarAgendamento: Boolean,
+        tag: String
+    ) {
+        val requisicao = retrofit
+            .getHorarioService()
+            .buscarHorariosDisponiveis(
+                idInstituicao = idInstituicao,
+                isProximo = true,
+                idDoadora = "null"
+            )
 
         consultaHorariosAtual = requisicao
 
-        requisicao.enqueue(
-            object : Callback<HorariosAgendaResponse> {
+        requisicao.enqueue(object : Callback<HorariosAgendaResponse> {
+            override fun onResponse(
+                call: Call<HorariosAgendaResponse>,
+                response: Response<HorariosAgendaResponse>
+            ) {
+                if (call.isCanceled || consultaHorariosAtual != call) return
+                consultaHorariosAtual = null
+                _isBuscandoHorarios.value = false
 
-                override fun onResponse(
-                    call: Call<HorariosAgendaResponse>,
-                    response: Response<HorariosAgendaResponse>,
-                ) {
-                    if (call.isCanceled || consultaHorariosAtual != call) return
+                val body = response.body()
 
-                    consultaHorariosAtual = null
-                    _isBuscandoHorarios.value = false
-
-                    Log.d(tag, "HTTP: ${response.code()}")
-                    Log.d(tag, "URL: ${call.request().url}")
-
-                    val body = response.body()
-
-                    if (response.isSuccessful && body?.status == true) {
-
-                        val horariosRecebidos = body.response?.horario.orEmpty()
-
-                        val agendamento = horariosRecebidos.firstOrNull {
-                            it.idDoadora == idDoadora &&
-                                it.idJornada == idJornada &&
-                                it.idEtapa == idEtapa &&
-                                it.idJornadaDoacao == idJornadaDoacao &&
-                                it.idAgendamento != null &&
-                                it.encerrado == 0 &&
-                                it.idStatus in listOf(1, 2)
-                        }
-
-                        if (agendamento != null || !preservarAgendamento) {
-                            _agendamentoExistente.value = agendamento
-                        } else {
-                            Log.w(
-                                tag,
-                                "Agendamento criado ainda não localizado na consulta.",
-                            )
-                        }
-
-                        Log.d(
-                            "AGENDAMENTO_EXISTENTE",
-                            "ID: ${agendamento?.idAgendamento} | " +
-                                "Status: ${agendamento?.status} | " +
-                                "Vínculo: ${agendamento?.idJornadaDoacao}",
-                        )
-
-                        val horariosDisponiveis =
-                            horariosRecebidos
-                                .filter {
-                                    it.disponivel == 1 &&
-                                        it.isProximo == 1 &&
-                                        it.idDoadora == null &&
-                                        it.idAgendamento == null &&
-                                        it.idJornada == idJornada &&
-                                        it.idEtapa == idEtapa
-                                }
-                                .sortedWith(
-                                    compareBy<HorarioAgenda> { it.data }.thenBy { it.hora },
-                                )
-
-                        _horarios.value = horariosDisponiveis
-
-                        consultaHorariosConcluida = true
-
-                        validarFormulario()
-
-                        Log.i(
-                            tag,
-                            "Horários recebidos: ${horariosRecebidos.size}",
-                        )
-
-                        Log.i(
-                            tag,
-                            "Horários disponíveis: ${horariosDisponiveis.size}",
-                        )
-
-                        horariosDisponiveis.forEach { horario ->
-                            Log.d(
-                                tag,
-                                "ID: ${horario.idHorario} | " +
-                                    "Etapa: ${horario.idEtapa} | " +
-                                    "Data: ${horario.data} | " +
-                                    "Hora: ${horario.hora}",
-                            )
-                        }
-                    } else {
-
-                        val erro = response.errorBody()?.string()
-
-                        if (
-                            response.code() == 404 &&
-                                erro
-                                    .orEmpty()
-                                    .contains(
-                                        "Não foram encontrados",
-                                        ignoreCase = true,
-                                    )
-                        ) {
-                            _horarios.value = emptyList()
-
-                            Log.i(tag, "Nenhum horário encontrado.")
-                        } else {
-
-                            _mensagemErro.value =
-                                body?.message ?: "Não foi possível buscar os horários."
-
-                            Log.e(tag, "Erro HTTP ${response.code()}: $erro")
-                        }
-                    }
+                // Verifica agendamento ativo retornado por GET /agendamento/doadora/{id}
+                val agendamentoOficial = agendamentosDoadora.firstOrNull { item ->
+                    item.idInstituicao == idInstituicao &&
+                            item.statusAgendamento.equals("Pendente", ignoreCase = true) ||
+                            (item.idInstituicao == idInstituicao &&
+                                    item.statusAgendamento.equals("Aceito", ignoreCase = true))
                 }
 
-                override fun onFailure(
-                    call: Call<HorariosAgendaResponse>,
-                    t: Throwable,
-                ) {
-                    if (call.isCanceled || consultaHorariosAtual != call) return
-
-                    consultaHorariosAtual = null
-                    _isBuscandoHorarios.value = false
-
-                    _mensagemErro.value = "Falha na comunicação com o servidor."
-
-                    Log.e(tag, "Falha ao buscar horários", t)
+                if (agendamentoOficial != null) {
+                    val idStatusMapeado = if (agendamentoOficial.statusAgendamento.equals("Aceito", ignoreCase = true)) 2 else 1
+                    _agendamentoExistente.value = HorarioAgenda(
+                        idHorario = 0,
+                        data = agendamentoOficial.dataAgendamento,
+                        hora = agendamentoOficial.horario,
+                        disponivel = 0,
+                        idStatus = idStatusMapeado,
+                        status = agendamentoOficial.statusAgendamento,
+                        idEtapa = idEtapa,
+                        etapa = agendamentoOficial.tipoAtendimento,
+                        idJornada = idJornada,
+                        idAgendamento = agendamentoOficial.idAgendamento,
+                        idJornadaDoacao = idJornadaDoacao,
+                        encerrado = 0,
+                        idDoadora = idDoadora,
+                        isProximo = 1
+                    )
+                } else if (!preservarAgendamento) {
+                    _agendamentoExistente.value = null
                 }
-            },
-        )
+
+                if (response.isSuccessful && body?.status == true) {
+                    val horariosRecebidos = body.response?.horario.orEmpty()
+                    val horariosDisponiveis = horariosRecebidos
+                        .filter {
+                            isHorarioLivre(it) &&
+                                    it.idJornada == idJornada &&
+                                    it.idEtapa == idEtapa
+                        }
+                        .sortedWith(compareBy<HorarioAgenda> { it.data }.thenBy { it.hora })
+
+                    _horarios.value = horariosDisponiveis
+                    consultaHorariosConcluida = true
+                    validarFormulario()
+                } else if (response.code() == 404) {
+                    // 404 da API significa apenas ausência de horários cadastrados para os filtros
+                    _horarios.value = emptyList()
+                    consultaHorariosConcluida = true
+                    validarFormulario()
+                    Log.i(tag, "Nenhum horário disponível encontrado (HTTP 404).")
+                } else {
+                    _mensagemErro.value = body?.message ?: "Não foi possível buscar os horários."
+                    validarFormulario()
+                }
+            }
+
+            override fun onFailure(call: Call<HorariosAgendaResponse>, t: Throwable) {
+                if (call.isCanceled || consultaHorariosAtual != call) return
+                consultaHorariosAtual = null
+                _isBuscandoHorarios.value = false
+                _mensagemErro.value = "Falha na comunicação com o servidor."
+                validarFormulario()
+            }
+        })
     }
 
     fun criarAgendamento(
@@ -345,174 +344,87 @@ class AgendamentoScreenViewModel : ViewModel() {
         idJornadaDoacao: Int,
         context: Context,
     ) {
-        val tag = "AGENDAMENTO_POST"
-
         validarFormulario()
+        if (_isFormularioValido.value != true || requisicaoAgendamentoAtual != null) return
 
-        if (_isFormularioValido.value != true) {
-            Log.w(tag, "Formulário inválido.")
-            return
-        }
-
-        if (requisicaoAgendamentoAtual != null) {
-            Log.w(tag, "Já existe uma requisição em andamento.")
-            return
-        }
-
-        if (
-            idInstituicao <= 0 ||
-                idJornada <= 0 ||
-                idEtapa <= 0 ||
-                idDoadora <= 0 ||
-                idJornadaDoacao <= 0
-        ) {
-            Log.e(tag, "Identificadores inválidos.")
-            return
-        }
-
-        val horario =
-            _horarios.value.orEmpty().firstOrNull {
-                it.idHorario == _horarioSelecionado.value &&
+        val horario = _horarios.value.orEmpty().firstOrNull {
+            it.idHorario == _horarioSelecionado.value &&
                     it.idJornada == idJornada &&
                     it.idEtapa == idEtapa &&
-                    it.disponivel == 1 &&
-                    it.isProximo == 1 &&
-                    it.idAgendamento == null &&
-                    it.idDoadora == null
-            } ?: return
+                    isHorarioLivre(it)
+        } ?: return
 
-        val dataHorario = runCatching {
-            Instant.parse(horario.data)
-                .atZone(ZoneId.of("America/Sao_Paulo"))
-                .toLocalDate()
-                .toString()
-        }
-            .getOrNull()
+        val dataHorario = extrairDataIso(horario.data)
+        if (dataHorario == null || dataHorario != _dataSelecionada.value) return
 
-        if (dataHorario == null || dataHorario != _dataSelecionada.value) {
-            Log.e(tag, "Data incompatível com o horário selecionado.")
-            return
-        }
-
-        val request =
-            AgendamentoRequest(
-                idCadastroHorario = horario.idHorario,
-                idJornadaDoacao = idJornadaDoacao,
-                idStatusAgendamento = 1,
-            )
+        val request = AgendamentoRequest(
+            idCadastroHorario = horario.idHorario,
+            idJornadaDoacao = idJornadaDoacao,
+            idStatusAgendamento = 1
+        )
 
         _isLoading.value = true
         _mensagemErro.value = null
-
         validarFormulario()
 
-        Log.d(tag, "Iniciando criação do agendamento.")
-        Log.d(tag, "Horário: ${request.idCadastroHorario}")
-        Log.d(tag, "Vínculo: ${request.idJornadaDoacao}")
-        Log.d(tag, "Status inicial: ${request.idStatusAgendamento}")
-
-        val requisicao =
-            MaternaRetrofitFactory(
-                    context.applicationContext,
-                )
-                .getAgendamentoService()
-                .criarAgendamento(request)
+        val requisicao = MaternaRetrofitFactory(context.applicationContext)
+            .getAgendamentoService()
+            .criarAgendamento(request)
 
         requisicaoAgendamentoAtual = requisicao
 
-        requisicao.enqueue(
-            object : Callback<AgendamentoResponse> {
+        requisicao.enqueue(object : Callback<AgendamentoResponse> {
+            override fun onResponse(
+                call: Call<AgendamentoResponse>,
+                response: Response<AgendamentoResponse>
+            ) {
+                if (call.isCanceled || requisicaoAgendamentoAtual != call) return
+                requisicaoAgendamentoAtual = null
+                consultaHorariosConcluida = false
 
-                override fun onResponse(
-                    call: Call<AgendamentoResponse>,
-                    response: Response<AgendamentoResponse>,
-                ) {
-                    if (call.isCanceled || requisicaoAgendamentoAtual != call) return
+                val body = response.body()
+                val agendamentoCriado = body?.response
 
-                    requisicaoAgendamentoAtual = null
-                    consultaHorariosConcluida = false
-
-                    Log.d(tag, "HTTP: ${response.code()}")
-
-                    val body = response.body()
-                    val agendamentoCriado = body?.response
-
-                    if (
-                        response.isSuccessful &&
-                            body?.status == true &&
-                            agendamentoCriado != null &&
-                            agendamentoCriado.id > 0 &&
-                            agendamentoCriado.idCadastroHorario == horario.idHorario &&
-                            agendamentoCriado.idJornadaDoacao == idJornadaDoacao &&
-                            agendamentoCriado.idStatusAgendamento == 1
-                    ) {
-                        Log.i(tag, "Agendamento criado com sucesso!")
-                        Log.d(tag, "ID: ${agendamentoCriado.id}")
-                        Log.d(tag, "Mensagem: ${body.message}")
-
-                        _agendamentoExistente.value =
-                            horario.copy(
-                                idAgendamento = agendamentoCriado.id,
-                                idJornadaDoacao = idJornadaDoacao,
-                                idDoadora = idDoadora,
-                                idStatus = 1,
-                                status = "Pendente",
-                                encerrado = 0,
-                            )
-
-                        _horarios.value = emptyList()
-                        _dataSelecionada.value = null
-                        _horarioSelecionado.value = null
-                        _isLoading.value = false
-
-                        validarFormulario()
-
-                        testarBuscaHorarios(
-                            idInstituicao = idInstituicao,
-                            idJornada = idJornada,
-                            idEtapa = idEtapa,
-                            idDoadora = idDoadora,
-                            idJornadaDoacao = idJornadaDoacao,
-                            context = context.applicationContext,
-                            preservarAgendamento = true,
-                        )
-                    } else {
-                        _isLoading.value = false
-
-                        _mensagemErro.value =
-                            "Não foi possível confirmar a criação do agendamento. " +
-                                "Consulte novamente os horários."
-
-                        Log.e(
-                            tag,
-                            "Resposta inválida ou erro HTTP ${response.code()}",
-                        )
-
-                        validarFormulario()
-                    }
-                }
-
-                override fun onFailure(
-                    call: Call<AgendamentoResponse>,
-                    t: Throwable,
-                ) {
-                    if (call.isCanceled || requisicaoAgendamentoAtual != call) return
-
-                    requisicaoAgendamentoAtual = null
-                    consultaHorariosConcluida = false
-
+                if (response.isSuccessful && body?.status == true && agendamentoCriado != null && agendamentoCriado.id > 0) {
+                    _agendamentoExistente.value = horario.copy(
+                        idAgendamento = agendamentoCriado.id,
+                        idJornadaDoacao = idJornadaDoacao,
+                        idDoadora = idDoadora,
+                        idStatus = 1,
+                        status = "Pendente",
+                        encerrado = 0
+                    )
+                    _horarios.value = emptyList()
+                    _dataSelecionada.value = null
+                    _horarioSelecionado.value = null
                     _isLoading.value = false
+                    validarFormulario()
 
-                    _mensagemErro.value =
-                        "Não foi possível verificar o resultado da solicitação. " +
-                            "Consulte novamente os horários."
-
-                    Log.e(tag, "Falha na comunicação com a API.", t)
-
+                    testarBuscaHorarios(
+                        idInstituicao = idInstituicao,
+                        idJornada = idJornada,
+                        idEtapa = idEtapa,
+                        idDoadora = idDoadora,
+                        idJornadaDoacao = idJornadaDoacao,
+                        context = context.applicationContext,
+                        preservarAgendamento = true
+                    )
+                } else {
+                    _isLoading.value = false
+                    _mensagemErro.value = body?.message ?: "Não foi possível confirmar o agendamento."
                     validarFormulario()
                 }
-            },
-        )
+            }
+
+            override fun onFailure(call: Call<AgendamentoResponse>, t: Throwable) {
+                if (call.isCanceled || requisicaoAgendamentoAtual != call) return
+                requisicaoAgendamentoAtual = null
+                consultaHorariosConcluida = false
+                _isLoading.value = false
+                _mensagemErro.value = "Falha de comunicação ao solicitar agendamento."
+                validarFormulario()
+            }
+        })
     }
 
     fun cancelarAgendamento(
@@ -523,171 +435,84 @@ class AgendamentoScreenViewModel : ViewModel() {
         idJornadaDoacao: Int,
         context: Context,
     ) {
-        val tag = "AGENDAMENTO_CANCELAMENTO"
-
-        if (
-            !consultaHorariosConcluida ||
-                _isCancelandoAgendamento.value == true ||
-                _isLoading.value == true ||
-                _isBuscandoHorarios.value == true ||
-                requisicaoCancelamentoAtual != null
-        )
-            return
+        if (!consultaHorariosConcluida ||
+            _isCancelandoAgendamento.value == true ||
+            _isLoading.value == true ||
+            _isBuscandoHorarios.value == true ||
+            requisicaoCancelamentoAtual != null
+        ) return
 
         val agendamento = _agendamentoExistente.value ?: return
         val idAgendamento = agendamento.idAgendamento ?: return
 
-        if (
-            idAgendamento <= 0 ||
-                agendamento.idStatus !in listOf(1, 2) ||
-                agendamento.encerrado != 0 ||
-                agendamento.idDoadora != idDoadora ||
-                agendamento.idJornada != idJornada ||
-                agendamento.idEtapa != idEtapa ||
-                agendamento.idJornadaDoacao != idJornadaDoacao
-        ) {
-            Log.w(tag, "Agendamento inválido para cancelamento.")
-
-            _erroCancelamento.value = "Não foi possível identificar o agendamento."
-
+        if (idAgendamento <= 0 || agendamento.idStatus !in listOf(1, 2)) {
+            _erroCancelamento.value = "Agendamento inválido para cancelamento."
             return
         }
 
         _isCancelandoAgendamento.value = true
         _erroCancelamento.value = null
-
         consultaHorariosConcluida = false
-
         validarFormulario()
 
-        val request =
-            CancelarAgendamentoRequest(
-                idDoadora = idDoadora,
-                idStatusAgendamento = 4,
-            )
+        val request = CancelarAgendamentoRequest(
+            idDoadora = idDoadora,
+            idStatusAgendamento = 4
+        )
 
-        Log.d(tag, "Iniciando cancelamento.")
-        Log.d(tag, "Agendamento: $idAgendamento")
-        Log.d(tag, "Vínculo: $idJornadaDoacao")
-
-        val requisicao =
-            MaternaRetrofitFactory(
-                    context.applicationContext,
-                )
-                .getAgendamentoService()
-                .cancelarAgendamento(
-                    idAgendamento = idAgendamento,
-                    request = request,
-                )
+        val requisicao = MaternaRetrofitFactory(context.applicationContext)
+            .getAgendamentoService()
+            .cancelarAgendamento(idAgendamento = idAgendamento, request = request)
 
         requisicaoCancelamentoAtual = requisicao
 
-        requisicao.enqueue(
-            object : Callback<CancelarAgendamentoResponse> {
+        requisicao.enqueue(object : Callback<CancelarAgendamentoResponse> {
+            override fun onResponse(
+                call: Call<CancelarAgendamentoResponse>,
+                response: Response<CancelarAgendamentoResponse>
+            ) {
+                if (call.isCanceled || requisicaoCancelamentoAtual != call) return
+                requisicaoCancelamentoAtual = null
 
-                override fun onResponse(
-                    call: Call<CancelarAgendamentoResponse>,
-                    response: Response<CancelarAgendamentoResponse>,
-                ) {
-                    if (call.isCanceled || requisicaoCancelamentoAtual != call) return
-
-                    requisicaoCancelamentoAtual = null
-
-                    Log.d(tag, "HTTP: ${response.code()}")
-
-                    val body = response.body()
-                    val cancelamento = body?.response
-
-                    if (
-                        response.isSuccessful &&
-                            body?.status == true &&
-                            cancelamento != null &&
-                            cancelamento.id == idAgendamento &&
-                            cancelamento.idDoadora == idDoadora &&
-                            cancelamento.idStatusAgendamento == 4
-                    ) {
-                        Log.i(
-                            tag,
-                            "Agendamento cancelado com sucesso!",
-                        )
-
-                        _agendamentoExistente.value = null
-                        _horarios.value = emptyList()
-                        _dataSelecionada.value = null
-                        _horarioSelecionado.value = null
-
-                        _isCancelandoAgendamento.value = false
-
-                        validarFormulario()
-
-                        testarBuscaHorarios(
-                            idInstituicao = idInstituicao,
-                            idJornada = idJornada,
-                            idEtapa = idEtapa,
-                            idDoadora = idDoadora,
-                            idJornadaDoacao = idJornadaDoacao,
-                            context = context.applicationContext,
-                        )
-                    } else {
-                        _isCancelandoAgendamento.value = false
-
-                        _erroCancelamento.value =
-                            "Não foi possível confirmar o cancelamento. " +
-                                "Atualize os dados antes de tentar novamente."
-
-                        Log.e(
-                            tag,
-                            "Resposta inválida ou HTTP ${response.code()}",
-                        )
-
-                        validarFormulario()
-                    }
-                }
-
-                override fun onFailure(
-                    call: Call<CancelarAgendamentoResponse>,
-                    t: Throwable,
-                ) {
-                    if (call.isCanceled || requisicaoCancelamentoAtual != call) return
-
-                    requisicaoCancelamentoAtual = null
-
+                val body = response.body()
+                if (response.isSuccessful && body?.status == true) {
+                    _agendamentoExistente.value = null
+                    _horarios.value = emptyList()
+                    _dataSelecionada.value = null
+                    _horarioSelecionado.value = null
                     _isCancelandoAgendamento.value = false
+                    validarFormulario()
 
-                    _erroCancelamento.value =
-                        "Não foi possível verificar o cancelamento. " +
-                            "Atualize os dados antes de tentar novamente."
-
-                    Log.e(
-                        tag,
-                        "Falha na comunicação com a API.",
-                        t,
+                    testarBuscaHorarios(
+                        idInstituicao = idInstituicao,
+                        idJornada = idJornada,
+                        idEtapa = idEtapa,
+                        idDoadora = idDoadora,
+                        idJornadaDoacao = idJornadaDoacao,
+                        context = context.applicationContext
                     )
-
+                } else {
+                    _isCancelandoAgendamento.value = false
+                    _erroCancelamento.value = body?.message ?: "Não foi possível cancelar o agendamento."
                     validarFormulario()
                 }
-            },
-        )
-    }
+            }
 
-    fun limparErroCancelamento() {
-        _erroCancelamento.value = null
-    }
-
-    fun limparMensagemErro() {
-        _mensagemErro.value = null
+            override fun onFailure(call: Call<CancelarAgendamentoResponse>, t: Throwable) {
+                if (call.isCanceled || requisicaoCancelamentoAtual != call) return
+                requisicaoCancelamentoAtual = null
+                _isCancelandoAgendamento.value = false
+                _erroCancelamento.value = "Falha na comunicação ao cancelar o agendamento."
+                validarFormulario()
+            }
+        })
     }
 
     override fun onCleared() {
         consultaHorariosAtual?.cancel()
-        consultaHorariosAtual = null
-
+        consultaAgendamentosAtual?.cancel()
         requisicaoAgendamentoAtual?.cancel()
-        requisicaoAgendamentoAtual = null
-
         requisicaoCancelamentoAtual?.cancel()
-        requisicaoCancelamentoAtual = null
-
         super.onCleared()
     }
 }

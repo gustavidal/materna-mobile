@@ -53,7 +53,7 @@ fun DashboardHighlightCard(
                 Icon(
                     painter = painterResource(R.drawable.ic_building),
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = colorResource(R.color.white),
                     modifier = Modifier
                         .size(40.dp)
                         .padding(bottom = 5.dp)
