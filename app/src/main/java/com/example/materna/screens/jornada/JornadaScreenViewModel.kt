@@ -519,20 +519,7 @@ class JornadaScreenViewModel(
         val etapasInstituicao = etapasOrdenadas.map { etapa ->
             val etapaId = "instituicao_${etapa.id}"
 
-            val descricaoEtapa = if (etapa.isRepetivel == 1 && etapaId !in etapasInstitucionaisConcluidas) {
-                val ciclos = ciclosRestantesPorEtapa[etapa.id]
-
-                when {
-                    ciclos == null || ciclos <= 0 ->
-                        "${etapa.descricao}\nAguardando a instituição definir seus ciclos de doação."
-
-                    ciclos == 1 -> "${etapa.descricao}\n1 ciclo restante."
-
-                    else -> "${etapa.descricao}\n$ciclos ciclos restantes."
-                }
-            } else {
-                etapa.descricao
-            }
+            val descricaoEtapa = etapa.descricao
 
             JornadaEtapa(
                 id = etapaId,
@@ -548,7 +535,12 @@ class JornadaScreenViewModel(
                 isObrigatorio = etapa.isObrigatorio,
                 isSolicitaArquivo = etapa.isSolicitaArquivo,
                 isPrecisaAprovacao = etapa.isPrecisaAprovacao,
-                documento = etapa.documento
+                documento = etapa.documento,
+                ciclosRestantes = if (etapa.isRepetivel == 1) {
+                    ciclosRestantesPorEtapa[etapa.id]
+                } else {
+                    null
+                }
             )
         }
 
@@ -743,7 +735,7 @@ class JornadaScreenViewModel(
         val service = MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
 
-        service.buscarVinculosDoadora(idDoadora)
+        service.buscarVinculosDoadora()
             .enqueue(object : Callback<VinculoEtapaDoadoraResponse> {
 
                 override fun onResponse(
@@ -865,7 +857,7 @@ class JornadaScreenViewModel(
     ) {
         MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
-            .buscarVinculosDoadora(idDoadora)
+            .buscarVinculosDoadora()
             .enqueue(object : Callback<VinculoEtapaDoadoraResponse> {
 
                 override fun onResponse(
@@ -979,23 +971,7 @@ class JornadaScreenViewModel(
                         }
                     }
 
-                    val possuiVinculo = response.body()
-                        ?.response
-                        ?.jornadas
-                        .orEmpty()
-                        .any { jornada ->
-                            jornada.id == idJornada &&
-                                    jornada.instituicao.id == idInstituicao &&
-                                    jornada.etapas.any { etapa ->
-                                        etapa.id == idEtapa &&
-                                                etapa.vinculos.any { vinculo ->
-                                                    vinculo.encerrado == 0 &&
-                                                            vinculo.status in listOf("em_andamento", "concluida")
-                                                }
-                                    }
-                        }
-
-                    val etapasDaJornada = response.body()
+                    val jornadaDaDoadora = response.body()
                         ?.response
                         ?.jornadas
                         .orEmpty()
@@ -1003,8 +979,16 @@ class JornadaScreenViewModel(
                             it.id == idJornada &&
                                     it.instituicao.id == idInstituicao
                         }
+
+                    val etapasDaJornada = jornadaDaDoadora
                         ?.etapas
                         .orEmpty()
+
+//                    Verifica se o vínculo já existiu, mesmo que esteja encerrado.
+                    val possuiVinculo = etapasDaJornada.any { etapa ->
+                        etapa.id == idEtapa &&
+                                etapa.vinculos.isNotEmpty()
+                    }
 
                     etapasInstitucionaisConcluidas = etapasDaJornada
                         .filter { etapa ->
@@ -1013,8 +997,8 @@ class JornadaScreenViewModel(
                             } == true
 
                             if (repetivel) {
-                                // Etapa repetível só é definitiva quando todos os ciclos foram concluídos
-                                etapa.vinculos.any { it.encerrado == 1 }
+                                etapa.vinculos.isNotEmpty() &&
+                                        etapa.vinculos.all { it.encerrado == 1 }
                             } else {
                                 jornadaCarregada?.etapas?.any {
                                     it.id == etapa.id && it.isRepetivel == 0
@@ -1039,7 +1023,7 @@ class JornadaScreenViewModel(
                         }
                         .mapNotNull { etapa ->
                             etapa.vinculos
-                                .filter { it.encerrado == 0 }
+                                .filter { isVinculoAtivo(it) }
                                 .maxByOrNull { it.id }
                                 ?.let { etapa.id to it.ciclo }
                         }
@@ -1294,60 +1278,57 @@ class JornadaScreenViewModel(
             return
         }
 
-        val service = MaternaRetrofitFactory(applicationContext)
+        val call = MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
+            .buscarVinculosDoadora()
 
-        service.buscarVinculosDoadora(idDoadora)
-            .enqueue(object : Callback<VinculoEtapaDoadoraResponse> {
+        call.enqueue(object : Callback<VinculoEtapaDoadoraResponse> {
+            override fun onResponse(
+                call: Call<VinculoEtapaDoadoraResponse>,
+                response: Response<VinculoEtapaDoadoraResponse>
+            ) {
+                val body = response.body()
 
-                override fun onResponse(
-                    call: Call<VinculoEtapaDoadoraResponse>,
-                    response: Response<VinculoEtapaDoadoraResponse>
-                ) {
-                    val body = response.body()
+                if (!response.isSuccessful || body?.status != true) {
+                    onErro(
+                        "Não foi possível consultar os vínculos (HTTP ${response.code()})."
+                    )
+                    return
+                }
 
-                    if (!response.isSuccessful || body?.status != true) {
-                        onErro(
-                            "Não foi possível consultar os vínculos " +
-                                    "(HTTP ${response.code()})."
-                        )
-                        return
+                val vinculo = body.response
+                    ?.jornadas
+                    .orEmpty()
+                    .firstOrNull {
+                        it.id == idJornada &&
+                                it.instituicao.id == idInstituicao
                     }
+                    ?.etapas
+                    .orEmpty()
+                    .flatMap { it.vinculos }
+                    .filter { it.encerrado == 0 }.maxByOrNull { it.id }
 
-                    val vinculo = body.response
-                        ?.jornadas
-                        .orEmpty()
-                        .firstOrNull {
-                            it.id == idJornada &&
-                                    it.instituicao.id == idInstituicao
-                        }
-                        ?.etapas
-                        .orEmpty()
-                        .flatMap { it.vinculos }
-                        .filter { it.encerrado == 0 }
-                        .maxByOrNull { it.id }
+                Log.d(
+                    "JORNADA_CANCELAMENTO",
+                    "Vínculo cancelável: ${vinculo?.id}"
+                )
 
-                    Log.d(
-                        "JORNADA_CANCELAMENTO",
-                        "Vínculo cancelável: ${vinculo?.id}"
-                    )
+                onSucesso(vinculo?.id)
+            }
 
-                    onSucesso(vinculo?.id)
-                }
+            override fun onFailure(
+                call: Call<VinculoEtapaDoadoraResponse>,
+                t: Throwable
+            ) {
+                Log.e(
+                    "JORNADA_CANCELAMENTO",
+                    "Erro ao consultar vínculos",
+                    t
+                )
 
-                override fun onFailure(
-                    call: Call<VinculoEtapaDoadoraResponse>,
-                    t: Throwable
-                ) {
-                    Log.e(
-                        "JORNADA_CANCELAMENTO",
-                        "Erro ao consultar vínculos",
-                        t
-                    )
-
-                    onErro("Falha de conexão ao consultar os vínculos.")
-                }
-            })
+                onErro("Falha de conexão ao consultar os vínculos.")
+            }
+        })
     }
 
     private fun obterVinculoEtapa(
@@ -1373,7 +1354,7 @@ class JornadaScreenViewModel(
         val service = MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
 
-        service.buscarVinculosDoadora(idDoadora)
+        service.buscarVinculosDoadora()
             .enqueue(object : Callback<VinculoEtapaDoadoraResponse> {
 
                 override fun onResponse(
@@ -2111,7 +2092,7 @@ class JornadaScreenViewModel(
         val service = MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
 
-        service.buscarVinculosDoadora(idDoadora)
+        service.buscarVinculosDoadora()
             .enqueue(object : Callback<VinculoEtapaDoadoraResponse> {
 
                 override fun onResponse(

@@ -571,7 +571,7 @@ class MainActivity : ComponentActivity() {
                                             com.example.materna.services.materna
                                                 .MaternaRetrofitFactory(context.applicationContext)
                                                 .getVinculoEtapaDoadoraService()
-                                                .buscarVinculosDoadora(idDoadora)
+                                                .buscarVinculosDoadora()
                                                 .execute()
                                         }
 

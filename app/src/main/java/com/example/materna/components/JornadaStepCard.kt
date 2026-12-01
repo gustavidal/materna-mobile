@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.materna.R
@@ -55,11 +56,19 @@ fun JornadaStepCard(
 ) {
     val atual = etapa.status == JornadaStatus.ATUAL
     val bloqueada = etapa.status == JornadaStatus.BLOQUEADA
+    val agendavel = atual &&
+            etapa.id.startsWith("instituicao_") &&
+            etapa.isAgendavel == 1
 
     val context = LocalContext.current
     val documentoInstituicao = etapa.documento?.trim()
 
-    LaunchedEffect(etapa) {
+    LaunchedEffect(
+        etapa.id,
+        etapa.titulo,
+        etapa.status,
+        etapa.isAgendavel
+    ) {
         Log.d(
             "JORNADA_AGENDAMENTO",
             "ID: ${etapa.id} | " +
@@ -77,26 +86,30 @@ fun JornadaStepCard(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (atual) {
-                    Modifier.border(
+                when {
+                    agendavel -> Modifier.border(
+                        width = 2.5.dp,
+                        color = colorResource(R.color.main_pink),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    atual -> Modifier.border(
                         width = 1.5.dp,
                         color = colorResource(R.color.main_pink),
                         shape = RoundedCornerShape(16.dp)
                     )
-                } else {
-                    Modifier
+                    else -> Modifier
                 }
             ),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(if (agendavel) 18.dp else 16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (bloqueada) {
-                colorResource(R.color.disabled)
-            } else {
-                colorResource(R.color.white)
+            containerColor = when {
+                bloqueada -> colorResource(R.color.disabled)
+                agendavel -> colorResource(R.color.pink_beige)
+                else -> colorResource(R.color.white)
             }
         ),
         elevation = CardDefaults.cardElevation(
-            defaultElevation = 0.dp
+            defaultElevation = if (agendavel) 5.dp else 0.dp
         )
     ) {
         Column(
@@ -122,7 +135,26 @@ fun JornadaStepCard(
                     ),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (atual) {
+                if (agendavel) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = colorResource(R.color.main_pink)
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Text(
+                            text = "AGENDAMENTO DISPONÍVEL\nESCOLHA UM HORÁRIO",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorResource(R.color.white),
+                            letterSpacing = 0.6.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else if (atual) {
                     Text(
                         text = "AÇÃO NECESSÁRIA",
                         fontSize = 10.sp,
@@ -142,6 +174,19 @@ fun JornadaStepCard(
                         colorResource(R.color.main_text_color)
                     }
                 )
+
+                if (etapa.isRepetivel == 1 && etapa.ciclosRestantes != null) {
+                    Text(
+                        text = if (etapa.ciclosRestantes > 0) {
+                            "${etapa.ciclosRestantes} ciclos restantes"
+                        } else {
+                            "Nenhum ciclo restante"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colorResource(R.color.main_pink)
+                    )
+                }
 
                 if (!atual || !etapa.id.startsWith("instituicao_")) {
                     Text(
@@ -214,10 +259,11 @@ fun JornadaStepCard(
 
                                         context.startActivity(intent)
                                     }
-                                } catch (e: ActivityNotFoundException) {
+                                } catch (e: Exception) {
                                     Log.e(
                                         "JornadaDocumento",
-                                        "Não foi possível abrir o documento."
+                                        "Erro ao abrir o documento: ${e.message}",
+                                        e
                                     )
 
                                     Toast.makeText(
@@ -246,11 +292,7 @@ fun JornadaStepCard(
                 }
             }
 
-            if (
-                atual &&
-                etapa.id.startsWith("instituicao_") &&
-                etapa.isAgendavel == 1
-            ) {
+            if (agendavel) {
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Button(
@@ -358,35 +400,6 @@ fun JornadaStepCard(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                }
-            }
-
-            if (atual && etapa.id.startsWith("instituicao_")) {
-                val funcionalidades = buildList {
-                    if (etapa.isPrecisaAprovacao == 1) {
-                        add("Aprovação necessária")
-                    }
-
-                    if (etapa.isRepetivel == 1) {
-                        add("Etapa repetível")
-                    }
-
-                    if (etapa.isObrigatorio == 1) {
-                        add("Etapa obrigatória")
-                    }
-                }
-
-                if (funcionalidades.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    funcionalidades.forEach { funcionalidade ->
-                        Text(
-                            text = "• $funcionalidade",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colorResource(R.color.main_pink)
-                        )
-                    }
                 }
             }
         }

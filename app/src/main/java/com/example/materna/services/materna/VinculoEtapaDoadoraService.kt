@@ -23,10 +23,8 @@ interface VinculoEtapaDoadoraService {
         @Body request: CriarVinculoEtapaRequest
     ): Call<CriarVinculoEtapaResponse>
 
-    @GET("vinculo-etapa-doadora/doadora/{id_doadora}")
-    fun buscarVinculosDoadora(
-        @Path("id_doadora") idDoadora: Int
-    ): Call<VinculoEtapaDoadoraResponse>
+    @GET("vinculo-etapa-doadora/doadora/me")
+    fun buscarVinculosDoadora(): Call<VinculoEtapaDoadoraResponse>
 
     @Headers("Content-Type: application/json")
     @PATCH("vinculo-etapa-doadora/{id}")

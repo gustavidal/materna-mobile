@@ -18,5 +18,6 @@ data class JornadaEtapa(
     val isObrigatorio: Int? = null,
     val isSolicitaArquivo: Int? = null,
     val isPrecisaAprovacao: Int? = null,
-    val documento: String? = null
+    val documento: String? = null,
+    val ciclosRestantes: Int? = null
 )

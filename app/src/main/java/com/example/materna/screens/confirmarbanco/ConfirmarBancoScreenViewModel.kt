@@ -54,7 +54,7 @@ class ConfirmarBancoScreenViewModel(
         val call =
             MaternaRetrofitFactory(applicationContext)
                 .getVinculoEtapaDoadoraService()
-                .buscarVinculosDoadora(idDoadora)
+                .buscarVinculosDoadora()
 
         chamadaAtual = call
 

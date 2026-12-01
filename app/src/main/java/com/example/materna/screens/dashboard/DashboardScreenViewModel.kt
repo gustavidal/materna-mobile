@@ -218,7 +218,7 @@ class DashboardScreenViewModel(
 
         val call = MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
-            .buscarVinculosDoadora(idDoadora)
+            .buscarVinculosDoadora()
 
         chamadaVinculos = call
 
