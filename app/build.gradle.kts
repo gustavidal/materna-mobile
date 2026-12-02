@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.materna"
+    namespace = "com.techbridge.materna"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.materna"
+        applicationId = "com.techbridge.materna"
         minSdk = 27
         targetSdk = 36
         versionCode = 1
