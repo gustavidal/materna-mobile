@@ -68,6 +68,11 @@ fun JornadaScreen(
     val documentosEmRegistro   by jornadaScreenViewModel.documentosEmRegistro.observeAsState(emptySet())
     val erroDocumentos         by jornadaScreenViewModel.erroDocumentos.observeAsState()
     val errosRegistroDocumento by jornadaScreenViewModel.errosRegistroDocumento.observeAsState(emptyMap())
+    val documentosEmAvanco     by jornadaScreenViewModel.documentosEmAvanco.observeAsState(emptySet())
+    val errosAvancoDocumento   by jornadaScreenViewModel.errosAvancoDocumento.observeAsState(emptyMap())
+    val agendamentosAceitosPorEtapa by jornadaScreenViewModel.agendamentosAceitosPorEtapa.observeAsState(emptyMap())
+    val agendamentosEmAvanco by jornadaScreenViewModel.agendamentosEmAvanco.observeAsState(emptySet())
+    val errosAvancoAgendamento by jornadaScreenViewModel.errosAvancoAgendamento.observeAsState(emptyMap())
 
     val mensagemErro           by jornadaScreenViewModel.mensagemErro.observeAsState("")
 
@@ -241,6 +246,17 @@ fun JornadaScreen(
                         documentosEmRegistro = documentosEmRegistro,
                         erroDocumentos = erroDocumentos,
                         errosRegistroDocumento = errosRegistroDocumento,
+                        documentosEmAvanco = documentosEmAvanco,
+                        errosAvancoDocumento = errosAvancoDocumento,
+                        onContinuarEtapaDocumento = { etapaId ->
+                            jornadaScreenViewModel.continuarAposAceite(etapaId)
+                        },
+                        agendamentosAceitosPorEtapa = agendamentosAceitosPorEtapa,
+                        agendamentosEmAvanco = agendamentosEmAvanco,
+                        errosAvancoAgendamento = errosAvancoAgendamento,
+                        onContinuarEtapaAgendamento = { etapaId ->
+                            jornadaScreenViewModel.continuarAposAgendamento(etapaId)
+                        },
                         onPularEtapa = { etapaId ->
                             jornadaScreenViewModel.pularEtapaOpcional(etapaId)
                         },

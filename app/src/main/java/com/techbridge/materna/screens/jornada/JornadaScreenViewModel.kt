@@ -2,6 +2,8 @@ package com.techbridge.materna.screens.jornada
 
 import android.content.Context
 import android.util.Log
+import org.json.JSONException
+import org.json.JSONObject
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
@@ -20,6 +22,7 @@ import com.techbridge.materna.models.responses.DocumentoDoadoraResponse
 import com.techbridge.materna.models.responses.DocumentoResponse
 import com.techbridge.materna.models.responses.DocumentosDoadoraResponse
 import com.techbridge.materna.models.responses.EnviarDocumentoResponse
+import com.techbridge.materna.models.responses.AgendamentosDoadoraResponse
 import com.techbridge.materna.models.responses.InstituicaoApiResponse
 import com.techbridge.materna.models.responses.JornadaResponse
 import com.techbridge.materna.models.responses.VinculoEtapa
@@ -106,6 +109,7 @@ class JornadaScreenViewModel(
 
     // Ciclos restantes da etapa repetível (id real da etapa -> ciclos). Definidos pela instituição.
     private var ciclosRestantesPorEtapa: Map<Int, Int> = emptyMap()
+    private var documentosInstituicaoPorEtapa: Map<Int, String> = emptyMap()
 
     private val _dataFinalizacao = MutableLiveData<Long?>(null)
     val dataFinalizacao: LiveData<Long?> = _dataFinalizacao
@@ -305,13 +309,14 @@ class JornadaScreenViewModel(
                                             calcularProgresso()
 
                                             if (_progresso.value == 100) {
+                                                _dataFinalizacao.value = System.currentTimeMillis()
                                                 registrarJornadaConcluida(
                                                     idDoadora = idDoadora,
                                                     idJornada = jornada.id,
                                                     idInstituicao = idInstituicao
                                                 )
 
-                                                _estado.value = JornadaEstado.AGUARDANDO_FINALIZACAO
+                                                _estado.value = JornadaEstado.FINALIZADA
                                             } else {
                                                 _estado.value = JornadaEstado.COM_BANCO
                                             }
@@ -535,7 +540,8 @@ class JornadaScreenViewModel(
                 isObrigatorio = etapa.isObrigatorio,
                 isSolicitaArquivo = etapa.isSolicitaArquivo,
                 isPrecisaAprovacao = etapa.isPrecisaAprovacao,
-                documento = etapa.documento,
+                documento = documentosInstituicaoPorEtapa[etapa.id]
+                    ?: etapa.documento?.takeIf { it.isNotBlank() },
                 ciclosRestantes = if (etapa.isRepetivel == 1) {
                     ciclosRestantesPorEtapa[etapa.id]
                 } else {
@@ -695,6 +701,7 @@ class JornadaScreenViewModel(
 
         idInstituicaoSelecionada = idInstituicao
         idDoadoraAtual = idDoadora
+        documentosInstituicaoPorEtapa = emptyMap()
 
         _estado.value = JornadaEstado.CARREGANDO
         _mensagemErro.value = ""
@@ -855,6 +862,8 @@ class JornadaScreenViewModel(
         onResultado: (Boolean) -> Unit,
         onErro: (String) -> Unit
     ) {
+        _agendamentosAceitosPorEtapa.value = emptyMap()
+
         MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
             .buscarVinculosDoadora()
@@ -887,6 +896,7 @@ class JornadaScreenViewModel(
 
                         etapasInstitucionaisConcluidas = emptySet()
                         ciclosRestantesPorEtapa = emptyMap()
+                        documentosInstituicaoPorEtapa = emptyMap()
                         _vinculosPorEtapa.value = emptyMap()
                         associarDocumentosEtapas()
 
@@ -984,6 +994,23 @@ class JornadaScreenViewModel(
                         ?.etapas
                         .orEmpty()
 
+                    documentosInstituicaoPorEtapa = etapasDaJornada
+                        .mapNotNull { etapa ->
+                            val documento = etapa.documento
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                                ?: etapa.vinculos
+                                    .sortedByDescending { it.id }
+                                    .firstNotNullOfOrNull { vinculo ->
+                                        vinculo.documento
+                                            ?.trim()
+                                            ?.takeIf { it.isNotEmpty() }
+                                    }
+
+                            documento?.let { etapa.id to it }
+                        }
+                        .toMap()
+
 //                    Verifica se o vínculo já existiu, mesmo que esteja encerrado.
                     val possuiVinculo = etapasDaJornada.any { etapa ->
                         etapa.id == idEtapa &&
@@ -997,8 +1024,11 @@ class JornadaScreenViewModel(
                             } == true
 
                             if (repetivel) {
-                                etapa.vinculos.isNotEmpty() &&
-                                        etapa.vinculos.all { it.encerrado == 1 }
+                                val ciclos = vinculosPorCiclo(etapa.vinculos)
+                                ciclos.isNotEmpty() &&
+                                        ciclos.all {
+                                            !it.dataConclusao.isNullOrBlank()
+                                        }
                             } else {
                                 jornadaCarregada?.etapas?.any {
                                     it.id == etapa.id && it.isRepetivel == 0
@@ -1014,7 +1044,7 @@ class JornadaScreenViewModel(
                         }
                         .toSet()
 
-                    // Ciclos restantes (a instituição define e conclui cada ciclo)
+                    // A data de conclusão indica quais ciclos já foram finalizados.
                     ciclosRestantesPorEtapa = etapasDaJornada
                         .filter { etapa ->
                             jornadaCarregada?.etapas?.any {
@@ -1023,9 +1053,12 @@ class JornadaScreenViewModel(
                         }
                         .mapNotNull { etapa ->
                             etapa.vinculos
-                                .filter { isVinculoAtivo(it) }
-                                .maxByOrNull { it.id }
-                                ?.let { etapa.id to it.ciclo }
+                                .takeIf { it.isNotEmpty() }
+                                ?.let { vinculos ->
+                                    etapa.id to vinculosPorCiclo(vinculos).count {
+                                        it.dataConclusao.isNullOrBlank()
+                                    }
+                                }
                         }
                         .toMap()
 
@@ -1046,9 +1079,19 @@ class JornadaScreenViewModel(
                         .orEmpty()
                         .mapNotNull { etapa ->
 
-                            val vinculoAtivo = etapa.vinculos
-                                .filter { isVinculoAtivo(it) }
-                                .maxByOrNull { it.id }
+                            val repetivel = jornadaCarregada?.etapas?.any {
+                                it.id == etapa.id && it.isRepetivel == 1
+                            } == true
+
+                            val vinculoAtivo = if (repetivel) {
+                                vinculosPorCiclo(etapa.vinculos)
+                                    .filter { it.dataConclusao.isNullOrBlank() }
+                                    .maxByOrNull { it.ciclo }
+                            } else {
+                                etapa.vinculos
+                                    .filter { isVinculoAtivo(it) }
+                                    .maxByOrNull { it.id }
+                            }
 
                             vinculoAtivo?.let {
                                 "instituicao_${etapa.id}" to it.id
@@ -1065,7 +1108,98 @@ class JornadaScreenViewModel(
                         "Vínculos por etapa: $vinculos"
                     )
 
-                    onResultado(possuiVinculo)
+                    val etapasAgendaveisComVinculo = etapasDaJornada
+                        .filter { etapaVinculada ->
+                            jornadaCarregada?.etapas?.any { etapa ->
+                                etapa.id == etapaVinculada.id && etapa.isAgendavel == 1
+                            } == true && etapaVinculada.vinculos.isNotEmpty()
+                        }
+
+                    if (etapasAgendaveisComVinculo.isEmpty()) {
+                        _agendamentosAceitosPorEtapa.value = emptyMap()
+                        onResultado(possuiVinculo)
+                        return
+                    }
+
+                    MaternaRetrofitFactory(applicationContext)
+                        .getAgendamentoService()
+                        .listarAgendamentosDoadora()
+                        .enqueue(object : Callback<AgendamentosDoadoraResponse> {
+                            override fun onResponse(
+                                call: Call<AgendamentosDoadoraResponse>,
+                                response: Response<AgendamentosDoadoraResponse>
+                            ) {
+                                if (call.isCanceled) return
+
+                                if (response.code() == 404) {
+                                    _agendamentosAceitosPorEtapa.value = emptyMap()
+                                    onResultado(possuiVinculo)
+                                    return
+                                }
+
+                                val body = response.body()
+                                if (!response.isSuccessful || body?.status != true) {
+                                    val erroApi = response.errorBody()?.string().orEmpty()
+                                    Log.e(
+                                        "JornadaAgendamento",
+                                        "Falha ao consultar agendamentos: HTTP ${response.code()} | $erroApi"
+                                    )
+                                    onErro("Não foi possível verificar a confirmação do agendamento.")
+                                    return
+                                }
+
+                                val idsVinculosAgendaveisNaoRepetiveis =
+                                    etapasAgendaveisComVinculo
+                                        .filter { etapaVinculada ->
+                                            jornadaCarregada?.etapas?.any { etapa ->
+                                                etapa.id == etapaVinculada.id &&
+                                                        etapa.isRepetivel != 1
+                                            } == true
+                                        }
+                                        .flatMap { it.vinculos }
+                                        .map { it.id }
+                                        .toSet()
+
+                                val idsVinculosConfirmados = body.response
+                                    ?.agendamento
+                                    .orEmpty()
+                                    .filter { agendamento ->
+                                        agendamento.idInstituicao == idInstituicao &&
+                                                agendamento.idVinculo in idsVinculosAgendaveisNaoRepetiveis &&
+                                                agendamento.statusAgendamento.equals(
+                                                    "Aceito",
+                                                    ignoreCase = true
+                                                )
+                                    }
+                                    .map { it.idVinculo }
+                                    .toSet()
+
+                                _agendamentosAceitosPorEtapa.value =
+                                    etapasAgendaveisComVinculo
+                                        .flatMap { etapa ->
+                                            etapa.vinculos
+                                                .filter { it.id in idsVinculosConfirmados }
+                                                .map { "instituicao_${etapa.id}" to it.id }
+                                        }
+                                        .toMap()
+
+                                onResultado(possuiVinculo)
+                            }
+
+                            override fun onFailure(
+                                call: Call<AgendamentosDoadoraResponse>,
+                                t: Throwable
+                            ) {
+                                if (call.isCanceled) return
+
+                                Log.e(
+                                    "JornadaAgendamento",
+                                    "Falha de conexão ao consultar agendamentos.",
+                                    t
+                                )
+                                onErro("Não foi possível verificar a confirmação do agendamento.")
+                            }
+                        })
                 }
 
                 override fun onFailure(
@@ -1134,7 +1268,123 @@ class JornadaScreenViewModel(
     private val _errosRegistroDocumento = MutableLiveData<Map<String, String>>(emptyMap())
     val errosRegistroDocumento: LiveData<Map<String, String>> = _errosRegistroDocumento
 
+    private val _documentosEmAvanco = MutableLiveData<Set<String>>(emptySet())
+    val documentosEmAvanco: LiveData<Set<String>> = _documentosEmAvanco
+
+    private val _errosAvancoDocumento = MutableLiveData<Map<String, String>>(emptyMap())
+    val errosAvancoDocumento: LiveData<Map<String, String>> = _errosAvancoDocumento
+
+    private val _agendamentosAceitosPorEtapa = MutableLiveData<Map<String, Int>>(emptyMap())
+    val agendamentosAceitosPorEtapa: LiveData<Map<String, Int>> = _agendamentosAceitosPorEtapa
+
+    private val _agendamentosEmAvanco = MutableLiveData<Set<String>>(emptySet())
+    val agendamentosEmAvanco: LiveData<Set<String>> = _agendamentosEmAvanco
+
+    private val _errosAvancoAgendamento = MutableLiveData<Map<String, String>>(emptyMap())
+    val errosAvancoAgendamento: LiveData<Map<String, String>> = _errosAvancoAgendamento
+
     private var consultaDocumentosAtual: Call<DocumentosDoadoraResponse>? = null
+
+    fun continuarAposAgendamento(etapaId: String) {
+        if (etapaId in _agendamentosEmAvanco.value.orEmpty()) return
+
+        val etapa = _etapas.value.orEmpty().firstOrNull { it.id == etapaId }
+        val idVinculoAceito = _agendamentosAceitosPorEtapa.value.orEmpty()[etapaId]
+
+        val erro = when {
+            etapa == null ->
+                "Não foi possível localizar esta etapa."
+            etapa.status != JornadaStatus.ATUAL ->
+                "Esta etapa não está disponível para continuação."
+            etapa.isAgendavel != 1 || etapa.isRepetivel == 1 ->
+                "Esta etapa não pode avançar pelo aceite do agendamento."
+            idVinculoAceito == null ||
+                    _vinculosPorEtapa.value.orEmpty()[etapaId] != idVinculoAceito ->
+                "O aceite do agendamento ainda não foi confirmado."
+            else -> null
+        }
+
+        if (erro != null) {
+            _errosAvancoAgendamento.value =
+                _errosAvancoAgendamento.value.orEmpty() + (etapaId to erro)
+            return
+        }
+
+        _errosAvancoAgendamento.value = _errosAvancoAgendamento.value.orEmpty() - etapaId
+        _agendamentosEmAvanco.value = _agendamentosEmAvanco.value.orEmpty() + etapaId
+
+        concluirEtapaInstitucional(
+            etapaId = etapaId,
+            onSucesso = {
+                _agendamentosEmAvanco.value = _agendamentosEmAvanco.value.orEmpty() - etapaId
+                _errosAvancoAgendamento.value = _errosAvancoAgendamento.value.orEmpty() - etapaId
+            },
+            onErro = { mensagem ->
+                _agendamentosEmAvanco.value = _agendamentosEmAvanco.value.orEmpty() - etapaId
+                _errosAvancoAgendamento.value =
+                    _errosAvancoAgendamento.value.orEmpty() + (etapaId to mensagem)
+            }
+        )
+    }
+
+    fun continuarAposAceite(etapaId: String) {
+        if (etapaId in _documentosEmAvanco.value.orEmpty()) return
+
+        fun registrarErro(mensagem: String) {
+            _errosAvancoDocumento.value =
+                _errosAvancoDocumento.value.orEmpty() + (etapaId to mensagem)
+        }
+
+        val etapa = _etapas.value.orEmpty().firstOrNull { it.id == etapaId }
+        if (etapa == null) {
+            registrarErro("Não foi possível localizar esta etapa.")
+            return
+        }
+
+        val documento = _documentosPorEtapa.value.orEmpty()[etapaId]
+        if (documento == null) {
+            registrarErro("Não foi possível consultar o documento desta etapa.")
+            return
+        }
+
+        val idVinculo = _vinculosPorEtapa.value.orEmpty()[etapaId]
+        if (idVinculo == null) {
+            registrarErro("Não foi possível localizar o vínculo desta etapa.")
+            return
+        }
+
+        val erro = when {
+            etapa.status != JornadaStatus.ATUAL ->
+                "Esta etapa não está disponível para continuação."
+            etapa.isSolicitaArquivo != 1 || etapa.isAgendavel == 1 ->
+                "Esta etapa não pode avançar pelo aceite do documento."
+            documento.idStatusDocumento != 2 || documento.idJornadaDoacao != idVinculo ->
+                "O aceite do documento ainda não foi confirmado."
+            else -> null
+        }
+
+        if (erro != null) {
+            registrarErro(erro)
+            return
+        }
+
+        _errosAvancoDocumento.value = _errosAvancoDocumento.value.orEmpty() - etapaId
+        _documentosEmAvanco.value = _documentosEmAvanco.value.orEmpty() + etapaId
+
+        avancarEtapaDocumento(
+            etapaId = etapaId,
+            idVinculo = idVinculo,
+            onSucesso = {
+                _documentosEmAvanco.value = _documentosEmAvanco.value.orEmpty() - etapaId
+                _errosAvancoDocumento.value = _errosAvancoDocumento.value.orEmpty() - etapaId
+            },
+            onErro = { mensagem ->
+                _documentosEmAvanco.value = _documentosEmAvanco.value.orEmpty() - etapaId
+                _errosAvancoDocumento.value =
+                    _errosAvancoDocumento.value.orEmpty() + (etapaId to mensagem)
+            }
+        )
+    }
 
     fun registrarDocumentoEnviado(
         etapaId: String,
@@ -1151,9 +1401,15 @@ class JornadaScreenViewModel(
         }
 
         val documentoAtualEtapa = _documentosPorEtapa.value.orEmpty()[etapaId]
-        val possuiDocumentoAtivoOuAprovado = (documentoAtualEtapa != null && documentoAtualEtapa.idStatusDocumento != 3) || (_documentosEnviados.value.orEmpty().containsKey(etapaId) && documentoAtualEtapa?.idStatusDocumento != 3)
+        val documentoLocalEnviado = _documentosEnviados.value.orEmpty()[etapaId]
+        val documentoRecusado = documentoAtualEtapa?.idStatusDocumento == 3
+        val possuiDocumentoNaoRecusado =
+            (documentoAtualEtapa != null && !documentoRecusado) ||
+                    (documentoLocalEnviado != null &&
+                            (!documentoRecusado ||
+                                    documentoLocalEnviado != documentoAtualEtapa?.documento))
 
-        if (possuiDocumentoAtivoOuAprovado) {
+        if (possuiDocumentoNaoRecusado) {
             finalizarRegistroDocumento(etapaId, "Esta etapa já possui um documento registrado.")
             return
         }
@@ -1185,16 +1441,6 @@ class JornadaScreenViewModel(
             return
         }
 
-        val possuiDocumentoRegistrado = _documentosPorEtapa.value.orEmpty().containsKey(etapaId) || _documentosEnviados.value.orEmpty().containsKey(etapaId)
-
-        if (possuiDocumentoRegistrado) {
-            finalizarRegistroDocumento(
-                etapaId,
-                "Esta etapa já possui um documento registrado."
-            )
-            return
-        }
-
         iniciarRegistroDocumento(etapaId)
 
         obterVinculoEtapa(
@@ -1212,13 +1458,6 @@ class JornadaScreenViewModel(
 
                             buscarDocumentosDoadora()
                             finalizarRegistroDocumento(etapaId)
-
-                            if (
-                                etapa.isPrecisaAprovacao == 0 &&
-                                documento.idStatusDocumento == 2
-                            ) {
-                                avancarEtapaDocumento(etapaId)
-                            }
 
                             Log.d(
                                 "DocumentoEnvio",
@@ -1263,6 +1502,15 @@ class JornadaScreenViewModel(
         return vinculo.encerrado == 0 &&
                 vinculo.status == "em_andamento" &&
                 vinculo.dataConclusao.isNullOrBlank()
+    }
+
+    private fun vinculosPorCiclo(vinculos: List<VinculoEtapa>): List<VinculoEtapa> {
+        return vinculos
+            .groupBy { it.ciclo }
+            .values
+            .mapNotNull { ciclo ->
+                ciclo.maxByOrNull { it.id }
+            }
     }
 
     private fun obterVinculoCancelavel(
@@ -1568,23 +1816,32 @@ class JornadaScreenViewModel(
             })
     }
 
-    private fun avancarEtapaDocumento(etapaId: String) {
+    private fun avancarEtapaDocumento(
+        etapaId: String,
+        idVinculo: Int,
+        onSucesso: () -> Unit = {},
+        onErro: (String) -> Unit = {}
+    ) {
         val tag = "JORNADA_DOCUMENTO"
 
-        val etapa = _etapas.value.orEmpty().firstOrNull { it.id == etapaId } ?: return
+        val etapa = _etapas.value.orEmpty().firstOrNull { it.id == etapaId }
 
         if (
+            etapa == null ||
             etapa.status != JornadaStatus.ATUAL ||
             etapa.isSolicitaArquivo != 1 ||
-            etapa.isRepetivel != 0 ||
-            etapa.isPrecisaAprovacao != 0 ||
-            etapa.isAgendavel != 0 // Impede avanço automático se a etapa também exigir agendamento
+            etapa.isAgendavel == 1
         ) {
-            Log.w(tag, "Etapa não elegível para avanço automático.")
+            Log.w(tag, "Etapa não elegível para continuação.")
+            onErro("Esta etapa não está elegível para continuar.")
             return
         }
 
-        concluirEtapaInstitucional(etapaId)
+        if (etapa.isRepetivel == 1) {
+            concluirEtapaInstitucional(etapaId, idVinculo, onSucesso, onErro)
+        } else {
+            concluirEtapaInstitucional(etapaId, onSucesso = onSucesso, onErro = onErro)
+        }
     }
 
     private fun atualizarStatusEtapas(etapaId: String) {
@@ -1626,6 +1883,7 @@ class JornadaScreenViewModel(
 
     private fun encerrarVinculoEtapa(
         idVinculo: Int,
+        repetivel: Boolean = false,
         onSucesso: () -> Unit,
         onErro: (String) -> Unit
     ) {
@@ -1638,10 +1896,15 @@ class JornadaScreenViewModel(
         Log.d(tag, "Encerrando vínculo: $idVinculo")
         Log.d(tag, "Data de conclusão: ${request.dataConclusao}")
 
-        MaternaRetrofitFactory(applicationContext)
+        val service = MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
-            .concluirEtapa(idVinculo, request)
-            .enqueue(object : Callback<ResponseBody> {
+        val call = if (repetivel) {
+            service.concluirCiclo(idVinculo)
+        } else {
+            service.concluirEtapa(idVinculo, request)
+        }
+
+        call.enqueue(object : Callback<ResponseBody> {
 
                 override fun onResponse(
                     call: Call<ResponseBody>,
@@ -1661,9 +1924,23 @@ class JornadaScreenViewModel(
 
                         Log.e(tag, "Erro: $erro")
 
-                        onErro(
-                            "Não foi possível concluir a etapa."
-                        )
+                        val mensagemErro = erro?.let { corpo ->
+                            try {
+                                val json = JSONObject(corpo)
+                                listOf(
+                                    json.optString("message"),
+                                    json.optString("field")
+                                )
+                                    .filter(String::isNotBlank)
+                                    .joinToString(" ")
+                                    .takeIf(String::isNotBlank)
+                            } catch (exception: JSONException) {
+                                Log.w(tag, "Resposta de erro não está em JSON.", exception)
+                                null
+                            }
+                        } ?: "Não foi possível concluir a etapa (HTTP ${response.code()})."
+
+                        onErro(mensagemErro)
                     }
                 }
 
@@ -1681,17 +1958,24 @@ class JornadaScreenViewModel(
     }
 
     private fun concluirEtapaInstitucional(
-        etapaId: String
+        etapaId: String,
+        idVinculoConcluido: Int? = null,
+        onSucesso: () -> Unit = {},
+        onErro: (String) -> Unit = {}
     ) {
         if (
             _cancelandoJornada.value == true ||
             _jornadaCancelada.value == true
-        ) return
+        ) {
+            onErro("A jornada está sendo encerrada.")
+            return
+        }
 
         val tag = "JORNADA_CONCLUSAO"
 
         if (concluindoEtapa) {
             Log.w(tag, "Conclusão já em andamento.")
+            onErro("Aguarde a conclusão da etapa em andamento.")
             return
         }
 
@@ -1704,13 +1988,33 @@ class JornadaScreenViewModel(
             etapa == null ||
             idEtapa == null ||
             etapa.status != JornadaStatus.ATUAL ||
-            etapa.isRepetivel != 0
+            (etapa.isRepetivel != 0 && idVinculoConcluido == null)
         ) {
             Log.w(tag, "Etapa não elegível para conclusão.")
+            onErro("Esta etapa não está elegível para conclusão.")
             return
         }
 
         concluindoEtapa = true
+
+        if (idVinculoConcluido != null) {
+            encerrarVinculoEtapa(
+                idVinculo = idVinculoConcluido,
+                repetivel = true,
+                onSucesso = {
+                    concluindoEtapa = false
+                    Log.i(tag, "Ciclo da etapa concluído: $etapaId")
+                    onSucesso()
+                    recarregarJornada()
+                },
+                onErro = { erro ->
+                    concluindoEtapa = false
+                    Log.e(tag, erro)
+                    onErro(erro)
+                }
+            )
+            return
+        }
 
         obterVinculoEtapa(
             idEtapa = idEtapa,
@@ -1721,7 +2025,7 @@ class JornadaScreenViewModel(
 
                     Log.w(tag, "Nenhum vínculo ativo encontrado.")
 
-                    recarregarJornada()
+                    onErro("Não foi encontrado o vínculo ativo da etapa.")
                 } else {
                     encerrarVinculoEtapa(
                         idVinculo = idVinculo,
@@ -1731,6 +2035,7 @@ class JornadaScreenViewModel(
 
                             Log.i(tag, "Etapa concluída: $etapaId")
 
+                            onSucesso()
                             recarregarJornada()
                         },
 
@@ -1738,6 +2043,7 @@ class JornadaScreenViewModel(
                             concluindoEtapa = false
 
                             Log.e(tag, erro)
+                            onErro(erro)
                         }
                     )
                 }
@@ -1747,6 +2053,7 @@ class JornadaScreenViewModel(
                 concluindoEtapa = false
 
                 Log.e(tag, erro)
+                onErro(erro)
             }
         )
     }
@@ -1777,59 +2084,6 @@ class JornadaScreenViewModel(
         }
 
         concluirEtapaInstitucional(etapaId)
-    }
-
-    private fun recuperarConclusaoDocumento() {
-        if (
-            _cancelandoJornada.value == true ||
-            _jornadaCancelada.value == true
-        ) return
-
-        val tag = "JORNADA_RECUPERACAO"
-
-        if (
-            concluindoEtapa ||
-            _estado.value != JornadaEstado.COM_BANCO ||
-            _estadoDocumentos.value != DocumentoEstado.SUCESSO ||
-            _documentosEmRegistro.value.orEmpty().isNotEmpty()
-        ) {
-            return
-        }
-
-        val etapaAtual = _etapas.value.orEmpty()
-            .firstOrNull {
-                it.status == JornadaStatus.ATUAL
-            } ?: return
-
-        if (
-            !etapaAtual.id.startsWith("instituicao_") ||
-            etapaAtual.isSolicitaArquivo != 1 ||
-            etapaAtual.isPrecisaAprovacao != 0 ||
-            etapaAtual.isRepetivel != 0 ||
-            etapaAtual.isAgendavel != 0
-        ) {
-            return
-        }
-
-        val documento = _documentosPorEtapa.value
-            .orEmpty()[etapaAtual.id] ?: return
-
-        val idVinculo = _vinculosPorEtapa.value
-            .orEmpty()[etapaAtual.id] ?: return
-
-        if (
-            documento.idStatusDocumento != 2 ||
-            documento.idJornadaDoacao != idVinculo
-        ) {
-            return
-        }
-
-        Log.i(
-            tag,
-            "Recuperando conclusão da etapa ${etapaAtual.id}"
-        )
-
-        avancarEtapaDocumento(etapaAtual.id)
     }
 
     fun buscarDocumentosDoadora() {
@@ -1907,7 +2161,6 @@ class JornadaScreenViewModel(
                         associarDocumentosEtapas()
 
                         _estadoDocumentos.value = DocumentoEstado.SUCESSO
-                        recuperarConclusaoDocumento()
 
                         Log.d(
                             tag,

@@ -84,6 +84,8 @@ data class VinculoEtapa(
     val status: String,
     val encerrado: Int,
 
+    val documento: String? = null,
+
     @SerializedName("data_conclusao")
     val dataConclusao: String? = null
 )

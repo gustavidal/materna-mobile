@@ -33,6 +33,11 @@ interface VinculoEtapaDoadoraService {
         @Body request: ConcluirEtapaRequest
     ): Call<ResponseBody>
 
+    @PATCH("vinculo-etapa-doadora/{id}/concluir")
+    fun concluirCiclo(
+        @Path("id") idVinculo: Int
+    ): Call<ResponseBody>
+
     @Headers("Content-Type: application/json")
     @PUT("vinculo-etapa-doadora/{id}/cancelar")
     fun cancelarJornada(

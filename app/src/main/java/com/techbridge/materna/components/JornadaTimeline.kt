@@ -40,6 +40,13 @@ fun JornadaTimeline(
     documentosEmRegistro: Set<String> = emptySet(),
     erroDocumentos: String? = null,
     errosRegistroDocumento: Map<String, String> = emptyMap(),
+    documentosEmAvanco: Set<String> = emptySet(),
+    errosAvancoDocumento: Map<String, String> = emptyMap(),
+    onContinuarEtapaDocumento: (etapaId: String) -> Unit = {},
+    agendamentosAceitosPorEtapa: Map<String, Int> = emptyMap(),
+    agendamentosEmAvanco: Set<String> = emptySet(),
+    errosAvancoAgendamento: Map<String, String> = emptyMap(),
+    onContinuarEtapaAgendamento: (etapaId: String) -> Unit = {},
     onTentarNovamenteDocumentos: () -> Unit = {}
 ) {
     Column(
@@ -103,6 +110,13 @@ fun JornadaTimeline(
                     registrandoDocumento = etapa.id in documentosEmRegistro,
                     erroDocumentos = erroDocumentos,
                     erroRegistroDocumento = errosRegistroDocumento[etapa.id],
+                    continuandoEtapaDocumento = etapa.id in documentosEmAvanco,
+                    erroContinuarEtapaDocumento = errosAvancoDocumento[etapa.id],
+                    onContinuarEtapaDocumento = onContinuarEtapaDocumento,
+                    agendamentoAceito = etapa.id in agendamentosAceitosPorEtapa,
+                    continuandoEtapaAgendamento = etapa.id in agendamentosEmAvanco,
+                    erroContinuarEtapaAgendamento = errosAvancoAgendamento[etapa.id],
+                    onContinuarEtapaAgendamento = onContinuarEtapaAgendamento,
                     onTentarNovamenteDocumentos = onTentarNovamenteDocumentos,
                     onClick = {
                         onEtapaClick(etapa)

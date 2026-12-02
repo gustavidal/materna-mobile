@@ -131,10 +131,10 @@ fun CampanhaScreen(
                 text = "Ativa",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = androidx.compose.ui.graphics.Color(0xFF43A85B),
+                color = colorResource(R.color.success_green),
                 modifier =
                     Modifier.background(
-                            color = androidx.compose.ui.graphics.Color(0xFFE5F5E9),
+                            color = colorResource(R.color.success_background),
                             shape = CircleShape,
                         )
                         .padding(

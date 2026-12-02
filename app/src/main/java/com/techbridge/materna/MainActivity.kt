@@ -939,6 +939,13 @@ class MainActivity : ComponentActivity() {
                                 idDoadora = idDoadora,
                                 idJornadaDoacao = idJornadaDoacao,
                                 onVoltar = {
+                                    navController.previousBackStackEntry
+                                        ?.takeIf {
+                                            it.destination.route
+                                                ?.startsWith("jornada") == true
+                                        }
+                                        ?.savedStateHandle
+                                        ?.set("atualizar_jornada", true)
                                     navController.popBackStack()
                                 }
                             )

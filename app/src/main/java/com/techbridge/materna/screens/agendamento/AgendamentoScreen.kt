@@ -1,5 +1,6 @@
 package com.techbridge.materna.screens.agendamento
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -96,6 +97,8 @@ fun AgendamentoScreen(
     val isCancelandoAgendamento by agendamentoScreenViewModel.isCancelandoAgendamento.observeAsState(false)
 
     val erroCancelamento by agendamentoScreenViewModel.erroCancelamento.observeAsState()
+
+    BackHandler(onBack = onVoltar)
 
     var exibirDialogCancelamento by remember {
         mutableStateOf(false)

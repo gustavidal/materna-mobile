@@ -4,11 +4,14 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,12 +27,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.techbridge.materna.R
@@ -37,6 +40,11 @@ import com.techbridge.materna.models.domain.JornadaEtapa
 import com.techbridge.materna.models.domain.JornadaStatus
 import com.techbridge.materna.models.responses.DocumentoDoadoraResponse
 import com.techbridge.materna.screens.jornada.DocumentoEstado
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.URL
 
 @Composable
 fun JornadaStepCard(
@@ -51,6 +59,13 @@ fun JornadaStepCard(
     registrandoDocumento: Boolean = false,
     erroDocumentos: String? = null,
     erroRegistroDocumento: String? = null,
+    continuandoEtapaDocumento: Boolean = false,
+    erroContinuarEtapaDocumento: String? = null,
+    onContinuarEtapaDocumento: (etapaId: String) -> Unit = {},
+    agendamentoAceito: Boolean = false,
+    continuandoEtapaAgendamento: Boolean = false,
+    erroContinuarEtapaAgendamento: String? = null,
+    onContinuarEtapaAgendamento: (etapaId: String) -> Unit = {},
     onTentarNovamenteDocumentos: () -> Unit = {}
 ) {
     val atual = etapa.status == JornadaStatus.ATUAL
@@ -61,6 +76,45 @@ fun JornadaStepCard(
 
     val context = LocalContext.current
     val documentoInstituicao = etapa.documento?.trim()
+    val scope = rememberCoroutineScope()
+    var urlDocumentoParaBaixar by remember(etapa.id) {
+        mutableStateOf<String?>(null)
+    }
+
+    val launcherBaixarDocumento = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { destino ->
+        val url = urlDocumentoParaBaixar
+        urlDocumentoParaBaixar = null
+
+        if (destino != null && url != null) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(destino)
+                            ?: throw IOException("Não foi possível criar o arquivo.")
+
+                        URL(url).openStream().use { input ->
+                            output.use { input.copyTo(it) }
+                        }
+                    }
+
+                    Toast.makeText(
+                        context,
+                        "Documento baixado.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } catch (e: Exception) {
+                    Log.e("JornadaDocumento", "Erro ao baixar o documento.", e)
+                    Toast.makeText(
+                        context,
+                        "Não foi possível baixar o documento.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
 
     LaunchedEffect(
         etapa.id,
@@ -86,11 +140,6 @@ fun JornadaStepCard(
             .fillMaxWidth()
             .then(
                 when {
-                    agendavel -> Modifier.border(
-                        width = 2.5.dp,
-                        color = colorResource(R.color.main_pink),
-                        shape = RoundedCornerShape(18.dp)
-                    )
                     atual -> Modifier.border(
                         width = 1.5.dp,
                         color = colorResource(R.color.main_pink),
@@ -99,17 +148,14 @@ fun JornadaStepCard(
                     else -> Modifier
                 }
             ),
-        shape = RoundedCornerShape(if (agendavel) 18.dp else 16.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = when {
                 bloqueada -> colorResource(R.color.disabled)
-                agendavel -> colorResource(R.color.pink_beige)
                 else -> colorResource(R.color.white)
             }
         ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = if (agendavel) 5.dp else 0.dp
-        )
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -135,24 +181,19 @@ fun JornadaStepCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (agendavel) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = colorResource(R.color.main_pink)
-                        ),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                    ) {
-                        Text(
-                            text = "AGENDAMENTO DISPONÍVEL\nESCOLHA UM HORÁRIO",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorResource(R.color.white),
-                            letterSpacing = 0.6.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                    Text(
+                        text = "AGENDAMENTO DISPONÍVEL",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorResource(R.color.main_pink),
+                        letterSpacing = 1.sp
+                    )
+
+                    Text(
+                        text = "Escolha um horário",
+                        fontSize = 12.sp,
+                        color = colorResource(R.color.secundary_gray)
+                    )
                 } else if (atual) {
                     Text(
                         text = "AÇÃO NECESSÁRIA",
@@ -174,7 +215,11 @@ fun JornadaStepCard(
                     }
                 )
 
-                if (etapa.isRepetivel == 1 && etapa.ciclosRestantes != null) {
+                if (
+                    atual &&
+                    etapa.isRepetivel == 1 &&
+                    etapa.ciclosRestantes != null
+                ) {
                     Text(
                         text = if (etapa.ciclosRestantes > 0) {
                             "${etapa.ciclosRestantes} ciclos restantes"
@@ -237,10 +282,65 @@ fun JornadaStepCard(
                             color = colorResource(R.color.secundary_gray)
                         )
 
-                        Button(
-                            onClick = {
-                                try {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    try {
+                                        val uri = Uri.parse(documentoInstituicao)
+
+                                        if (uri.scheme !in listOf("https", "http") ||
+                                            uri.host.isNullOrBlank()
+                                        ) {
+                                            Toast.makeText(
+                                                context,
+                                                "Documento indisponível.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, uri)
+                                            )
+                                        }
+                                    } catch (e: Exception) {
+                                        Log.e(
+                                            "JornadaDocumento",
+                                            "Erro ao abrir o documento.",
+                                            e
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            "Não foi possível abrir o documento.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colorResource(R.color.main_pink),
+                                    contentColor = colorResource(R.color.white)
+                                )
+                            ) {
+                                Text(
+                                    text = "Abrir",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            Button(
+                                onClick = {
                                     val uri = Uri.parse(documentoInstituicao)
+                                    val nomeArquivo = uri.lastPathSegment
+                                        ?.substringAfterLast('/')
+                                        ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: "documento-${etapa.id}.pdf"
 
                                     if (uri.scheme !in listOf("https", "http") ||
                                         uri.host.isNullOrBlank()
@@ -251,47 +351,31 @@ fun JornadaStepCard(
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     } else {
-                                        val intent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            uri
-                                        )
-
-                                        context.startActivity(intent)
+                                        urlDocumentoParaBaixar = documentoInstituicao
+                                        launcherBaixarDocumento.launch(nomeArquivo)
                                     }
-                                } catch (e: Exception) {
-                                    Log.e(
-                                        "JornadaDocumento",
-                                        "Erro ao abrir o documento: ${e.message}",
-                                        e
-                                    )
-
-                                    Toast.makeText(
-                                        context,
-                                        "Não foi possível abrir o documento.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colorResource(R.color.main_pink),
-                                contentColor = colorResource(R.color.white)
-                            )
-                        ) {
-                            Text(
-                                text = "Visualizar documento",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colorResource(R.color.white),
+                                    contentColor = colorResource(R.color.main_pink)
+                                )
+                            ) {
+                                Text(
+                                    text = "Baixar",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (agendavel) {
+            if (agendavel && !agendamentoAceito) {
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Button(
@@ -313,6 +397,39 @@ fun JornadaStepCard(
                 }
             }
 
+            if (agendavel && agendamentoAceito) {
+                Spacer(modifier = Modifier.height(8.dp))
+
+                erroContinuarEtapaAgendamento?.let { erro ->
+                    Text(
+                        text = erro,
+                        fontSize = 12.sp,
+                        color = colorResource(R.color.error_red)
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        onContinuarEtapaAgendamento(etapa.id)
+                    },
+                    enabled = !continuandoEtapaAgendamento,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorResource(R.color.main_pink),
+                        contentColor = colorResource(R.color.white)
+                    )
+                ) {
+                    Text(
+                        text = if (continuandoEtapaAgendamento) "Continuando..." else "Continuar",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             // Área fixa: independente da descrição
             if (
                 atual &&
@@ -327,6 +444,11 @@ fun JornadaStepCard(
                     registrandoDocumento = registrandoDocumento,
                     erroDocumentos = erroDocumentos,
                     erroRegistroDocumento = erroRegistroDocumento,
+                    continuandoEtapa = continuandoEtapaDocumento,
+                    erroContinuarEtapa = erroContinuarEtapaDocumento,
+                    onContinuarEtapa = {
+                        onContinuarEtapaDocumento(etapa.id)
+                    },
                     onTentarNovamenteDocumentos = onTentarNovamenteDocumentos,
                     onEnviarDocumento = { url ->
                         onDocumentoEnviado(etapa.id, url)

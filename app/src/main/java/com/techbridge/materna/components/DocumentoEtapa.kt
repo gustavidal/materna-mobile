@@ -53,6 +53,9 @@ fun DocumentoEtapa(
     registrandoDocumento: Boolean = false,
     erroDocumentos: String? = null,
     erroRegistroDocumento: String? = null,
+    continuandoEtapa: Boolean = false,
+    erroContinuarEtapa: String? = null,
+    onContinuarEtapa: () -> Unit = {},
     onTentarNovamenteDocumentos: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -210,6 +213,41 @@ fun DocumentoEtapa(
                     fontWeight = FontWeight.SemiBold
                 )
             }
+
+            if (documentoAtual.idStatusDocumento == 2) {
+                erroContinuarEtapa?.let { erro ->
+                    DocumentoStatusCard(
+                        titulo = "Não foi possível continuar",
+                        descricao = erro,
+                        corTexto = R.color.error_red,
+                        corFundo = R.color.pink_beige
+                    )
+                }
+
+                Button(
+                    onClick = onContinuarEtapa,
+                    enabled = !continuandoEtapa,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorResource(R.color.main_pink),
+                        contentColor = colorResource(R.color.white)
+                    )
+                ) {
+                    if (continuandoEtapa) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = colorResource(R.color.white),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(
+                            text = "Continuar",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
 
         // Só encerra o componente se não houver recusa; se foi recusado (3), libera novo envio abaixo
@@ -344,6 +382,7 @@ fun DocumentoEtapa(
                                     enviando = false
                                 }
                             }
+
                         }
                     }
                 },
