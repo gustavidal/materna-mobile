@@ -166,6 +166,7 @@ class AgendamentoScreenViewModel : ViewModel() {
         idJornadaDoacao: Int,
         context: Context,
         preservarAgendamento: Boolean = false,
+        agendamentosConcluidos: Set<Int> = emptySet(),
     ) {
         val tag = "AGENDAMENTO_API"
         val appContext = context.applicationContext
@@ -200,10 +201,18 @@ class AgendamentoScreenViewModel : ViewModel() {
                 if (call.isCanceled || consultaAgendamentosAtual != call) return
                 consultaAgendamentosAtual = null
 
-                val listaAgendamentos = if (response.isSuccessful && response.body()?.status == true) {
-                    response.body()?.response?.agendamento.orEmpty()
-                } else {
-                    emptyList()
+                val listaAgendamentos = when {
+                    response.isSuccessful && response.body()?.status == true ->
+                        response.body()?.response?.agendamento.orEmpty()
+                    response.code() == 404 -> emptyList()
+                    else -> {
+                        consultaHorariosConcluida = false
+                        _isBuscandoHorarios.value = false
+                        _mensagemErro.value = response.body()?.message
+                            ?: "Não foi possível consultar seus agendamentos (HTTP ${response.code()})."
+                        validarFormulario()
+                        return
+                    }
                 }
                 _agendamentosDoadora.value = listaAgendamentos
 
@@ -217,6 +226,7 @@ class AgendamentoScreenViewModel : ViewModel() {
                     idJornadaDoacao = idJornadaDoacao,
                     agendamentosDoadora = listaAgendamentos,
                     preservarAgendamento = preservarAgendamento,
+                    agendamentosConcluidos = agendamentosConcluidos,
                     tag = tag
                 )
             }
@@ -224,18 +234,10 @@ class AgendamentoScreenViewModel : ViewModel() {
             override fun onFailure(call: Call<AgendamentosDoadoraResponse>, t: Throwable) {
                 if (call.isCanceled || consultaAgendamentosAtual != call) return
                 consultaAgendamentosAtual = null
-
-                consultarHorariosLivres(
-                    retrofit = retrofit,
-                    idInstituicao = idInstituicao,
-                    idJornada = idJornada,
-                    idEtapa = idEtapa,
-                    idDoadora = idDoadora,
-                    idJornadaDoacao = idJornadaDoacao,
-                    agendamentosDoadora = emptyList(),
-                    preservarAgendamento = preservarAgendamento,
-                    tag = tag
-                )
+                consultaHorariosConcluida = false
+                _isBuscandoHorarios.value = false
+                _mensagemErro.value = "Falha de conexão ao consultar seus agendamentos."
+                validarFormulario()
             }
         })
     }
@@ -249,6 +251,7 @@ class AgendamentoScreenViewModel : ViewModel() {
         idJornadaDoacao: Int,
         agendamentosDoadora: List<AgendamentoDoadoraItem>,
         preservarAgendamento: Boolean,
+        agendamentosConcluidos: Set<Int>,
         tag: String
     ) {
         val requisicao = retrofit
@@ -275,9 +278,9 @@ class AgendamentoScreenViewModel : ViewModel() {
                 // Verifica agendamento ativo retornado por GET /agendamento/doadora/{id}
                 val agendamentoOficial = agendamentosDoadora.firstOrNull { item ->
                     item.idInstituicao == idInstituicao &&
-                            item.statusAgendamento.equals("Pendente", ignoreCase = true) ||
-                            (item.idInstituicao == idInstituicao &&
-                                    item.statusAgendamento.equals("Aceito", ignoreCase = true))
+                            item.idVinculo == idJornadaDoacao &&
+                            item.idAgendamento !in agendamentosConcluidos &&
+                            item.statusAgendamento.lowercase() in setOf("pendente", "aceito")
                 }
 
                 if (agendamentoOficial != null) {
@@ -344,6 +347,7 @@ class AgendamentoScreenViewModel : ViewModel() {
         idDoadora: Int,
         idJornadaDoacao: Int,
         context: Context,
+        agendamentosConcluidos: Set<Int> = emptySet(),
     ) {
         validarFormulario()
         if (_isFormularioValido.value != true || requisicaoAgendamentoAtual != null) return
@@ -386,7 +390,16 @@ class AgendamentoScreenViewModel : ViewModel() {
                 val body = response.body()
                 val agendamentoCriado = body?.response
 
-                if (response.isSuccessful && body?.status == true && agendamentoCriado != null && agendamentoCriado.id > 0) {
+                val retornoValido = response.isSuccessful &&
+                        body?.status == true &&
+                        body.statusCode == response.code() &&
+                        agendamentoCriado != null &&
+                        agendamentoCriado.id > 0 &&
+                        agendamentoCriado.idCadastroHorario == horario.idHorario &&
+                        agendamentoCriado.idJornadaDoacao == idJornadaDoacao &&
+                        agendamentoCriado.idStatusAgendamento == 1
+
+                if (retornoValido && agendamentoCriado != null) {
                     _agendamentoExistente.value = horario.copy(
                         idAgendamento = agendamentoCriado.id,
                         idJornadaDoacao = idJornadaDoacao,
@@ -408,7 +421,8 @@ class AgendamentoScreenViewModel : ViewModel() {
                         idDoadora = idDoadora,
                         idJornadaDoacao = idJornadaDoacao,
                         context = context.applicationContext,
-                        preservarAgendamento = true
+                        preservarAgendamento = true,
+                        agendamentosConcluidos = agendamentosConcluidos
                     )
                 } else {
                     _isLoading.value = false
@@ -451,6 +465,7 @@ class AgendamentoScreenViewModel : ViewModel() {
         idDoadora: Int,
         idJornadaDoacao: Int,
         context: Context,
+        agendamentosConcluidos: Set<Int> = emptySet(),
     ) {
         if (!consultaHorariosConcluida ||
             _isCancelandoAgendamento.value == true ||
@@ -492,7 +507,15 @@ class AgendamentoScreenViewModel : ViewModel() {
                 requisicaoCancelamentoAtual = null
 
                 val body = response.body()
-                if (response.isSuccessful && body?.status == true) {
+                val cancelamento = body?.response
+                val retornoValido = response.isSuccessful &&
+                        body?.status == true &&
+                        body.statusCode == response.code() &&
+                        cancelamento?.id == idAgendamento &&
+                        cancelamento.idStatusAgendamento == 4 &&
+                        cancelamento.idDoadora == idDoadora
+
+                if (retornoValido) {
                     _agendamentoExistente.value = null
                     _horarios.value = emptyList()
                     _dataSelecionada.value = null
@@ -506,11 +529,13 @@ class AgendamentoScreenViewModel : ViewModel() {
                         idEtapa = idEtapa,
                         idDoadora = idDoadora,
                         idJornadaDoacao = idJornadaDoacao,
-                        context = context.applicationContext
+                        context = context.applicationContext,
+                        agendamentosConcluidos = agendamentosConcluidos
                     )
                 } else {
                     _isCancelandoAgendamento.value = false
-                    _erroCancelamento.value = body?.message ?: "Não foi possível cancelar o agendamento."
+                    _erroCancelamento.value = body?.message
+                        ?: "O servidor não confirmou o cancelamento do agendamento."
                     validarFormulario()
                 }
             }

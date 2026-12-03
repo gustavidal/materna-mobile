@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
                     "campanha/{id}",
                     "jornada",
                     "jornada/{id_instituicao}",
-                    "agendamento/{id_instituicao}/{id_jornada}/{id_etapa}/{id_coleta}/{id_doadora}/{id_jornada_doacao}?nome_instituicao={nome_instituicao}",
+                    "agendamento/{id_instituicao}/{id_jornada}/{id_etapa}/{id_coleta}/{id_doadora}/{id_jornada_doacao}?nome_instituicao={nome_instituicao}&agendamentos_concluidos={agendamentos_concluidos}",
                     "servicos",
                     "confirmar_banco/{id_instituicao}",
                     "perfil"
@@ -885,7 +885,7 @@ class MainActivity : ComponentActivity() {
 
 
                         composable(
-                            route = "agendamento/{id_instituicao}/{id_jornada}/{id_etapa}/{id_coleta}/{id_doadora}/{id_jornada_doacao}?nome_instituicao={nome_instituicao}",
+                            route = "agendamento/{id_instituicao}/{id_jornada}/{id_etapa}/{id_coleta}/{id_doadora}/{id_jornada_doacao}?nome_instituicao={nome_instituicao}&agendamentos_concluidos={agendamentos_concluidos}",
                             arguments = listOf(
                                 navArgument("id_instituicao") {
                                     type = NavType.IntType
@@ -899,6 +899,10 @@ class MainActivity : ComponentActivity() {
                                 navArgument("nome_instituicao") {
                                     type = NavType.StringType
                                     defaultValue = "Instituição"
+                                },
+                                navArgument("agendamentos_concluidos") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
                                 },
                                 navArgument("id_coleta") {
                                     type = NavType.IntType
@@ -918,6 +922,12 @@ class MainActivity : ComponentActivity() {
                             val idColeta = backStackEntry.arguments?.getInt("id_coleta") ?: return@composable
                             val idDoadora = backStackEntry.arguments?.getInt("id_doadora") ?: return@composable
                             val idJornadaDoacao = backStackEntry.arguments?.getInt("id_jornada_doacao") ?: return@composable
+                            val agendamentosConcluidos = backStackEntry.arguments
+                                ?.getString("agendamentos_concluidos")
+                                .orEmpty()
+                                .split(",")
+                                .mapNotNull(String::toIntOrNull)
+                                .toSet()
 
                             Log.d(
                                 "AGENDAMENTO_NAV",
@@ -938,6 +948,7 @@ class MainActivity : ComponentActivity() {
                                 idColeta = idColeta,
                                 idDoadora = idDoadora,
                                 idJornadaDoacao = idJornadaDoacao,
+                                agendamentosConcluidos = agendamentosConcluidos,
                                 onVoltar = {
                                     navController.previousBackStackEntry
                                         ?.takeIf {

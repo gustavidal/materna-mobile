@@ -10,6 +10,36 @@ import kotlinx.coroutines.flow.Flow
 interface JornadaLocalProgressDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun marcarAgendamentoCicloConcluido(
+        agendamento: AgendamentoCicloConcluido
+    ): Long
+
+    @Query(
+        """
+        SELECT idAgendamento FROM agendamentos_ciclos_concluidos
+        WHERE idDoadora = :idDoadora
+          AND idJornada = :idJornada
+          AND idVinculo = :idVinculo
+        """
+    )
+    suspend fun listarAgendamentosCicloConcluidos(
+        idDoadora: Int,
+        idJornada: Int,
+        idVinculo: Int
+    ): List<Int>
+
+    @Query(
+        """
+        DELETE FROM agendamentos_ciclos_concluidos
+        WHERE idDoadora = :idDoadora AND idJornada = :idJornada
+        """
+    )
+    suspend fun limparAgendamentosCicloConcluidos(
+        idDoadora: Int,
+        idJornada: Int
+    ): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun salvarConclusao(
         progresso: JornadaLocalProgress
     ): Long

@@ -75,6 +75,7 @@ fun JornadaScreen(
     val documentosEmAvanco     by jornadaScreenViewModel.documentosEmAvanco.observeAsState(emptySet())
     val errosAvancoDocumento   by jornadaScreenViewModel.errosAvancoDocumento.observeAsState(emptyMap())
     val agendamentosAceitosPorEtapa by jornadaScreenViewModel.agendamentosAceitosPorEtapa.observeAsState(emptyMap())
+    val agendamentosConcluidosPorVinculo by jornadaScreenViewModel.agendamentosConcluidosPorVinculo.observeAsState(emptyMap())
     val agendamentosEmAvanco by jornadaScreenViewModel.agendamentosEmAvanco.observeAsState(emptySet())
     val errosAvancoAgendamento by jornadaScreenViewModel.errosAvancoAgendamento.observeAsState(emptyMap())
 
@@ -339,6 +340,10 @@ fun JornadaScreen(
                                             val coleta = idColeta
                                             val idDoadora = jornadaScreenViewModel.idDoadoraSelecionada
                                             val idJornadaDoacao = vinculosPorEtapa[etapa.id]
+                                            val agendamentosConcluidos = idJornadaDoacao
+                                                ?.let { agendamentosConcluidosPorVinculo[it] }
+                                                .orEmpty()
+                                                .joinToString(",")
 
                                             if (
                                                 idEtapa != null &&
@@ -353,7 +358,8 @@ fun JornadaScreen(
                                                 navController.navigate(
                                                     "agendamento/$idInstituicao/$idJornada/$idEtapa/" +
                                                             "$coleta/$idDoadora/$idJornadaDoacao" +
-                                                            "?nome_instituicao=${Uri.encode(nomeInstituicao)}"
+                                                            "?nome_instituicao=${Uri.encode(nomeInstituicao)}" +
+                                                            "&agendamentos_concluidos=${Uri.encode(agendamentosConcluidos)}"
                                                 ) {
                                                     launchSingleTop = true
                                                 }

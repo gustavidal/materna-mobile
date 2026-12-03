@@ -62,6 +62,23 @@ object MaternaDatabaseProvider {
         }
     }
 
+    private val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS agendamentos_ciclos_concluidos (
+                    idDoadora INTEGER NOT NULL,
+                    idJornada INTEGER NOT NULL,
+                    idVinculo INTEGER NOT NULL,
+                    idAgendamento INTEGER NOT NULL,
+                    dataConclusao INTEGER NOT NULL,
+                    PRIMARY KEY (idDoadora, idJornada, idVinculo, idAgendamento)
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     fun getDatabase(context: Context): MaternaDatabase {
         return INSTANCE ?: synchronized(this) {
             INSTANCE ?: Room
@@ -75,7 +92,8 @@ object MaternaDatabaseProvider {
                     MIGRATION_2_3,
                     MIGRATION_3_4,
                     MIGRATION_4_5,
-                    MIGRATION_5_6
+                    MIGRATION_5_6,
+                    MIGRATION_6_7
                 )
                 .build()
                 .also { database ->

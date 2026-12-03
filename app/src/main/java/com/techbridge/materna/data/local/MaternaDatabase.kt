@@ -6,9 +6,10 @@ import androidx.room.RoomDatabase
 @Database(
     entities = [
         AppSettings::class,
-        JornadaLocalProgress::class
+        JornadaLocalProgress::class,
+        AgendamentoCicloConcluido::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class MaternaDatabase : RoomDatabase() {

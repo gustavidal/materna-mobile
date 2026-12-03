@@ -8,6 +8,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.techbridge.materna.data.local.AgendamentoCicloConcluido
 import com.techbridge.materna.data.local.JornadaLocalProgress
 import com.techbridge.materna.data.local.MaternaDatabaseProvider
 import com.techbridge.materna.models.domain.JornadaEtapa
@@ -26,6 +27,7 @@ import com.techbridge.materna.models.responses.DocumentosDoadoraResponse
 import com.techbridge.materna.models.responses.FinalizarExecucaoJornadaResponse
 import com.techbridge.materna.models.responses.EnviarDocumentoResponse
 import com.techbridge.materna.models.responses.AgendamentosDoadoraResponse
+import com.techbridge.materna.models.responses.AgendamentoDoadoraItem
 import com.techbridge.materna.models.responses.InstituicaoApiResponse
 import com.techbridge.materna.models.responses.JornadaResponse
 import com.techbridge.materna.models.responses.VinculoEtapa
@@ -707,6 +709,7 @@ class JornadaScreenViewModel(
                         try {
                             withContext(Dispatchers.IO) {
                                 jornadaLocalProgressDao.limparProgresso(idDoadora, idJornada)
+                                jornadaLocalProgressDao.limparAgendamentosCicloConcluidos(idDoadora, idJornada)
                             }
                             _iniciandoNovaJornada.value = false
                             onConcluido()
@@ -1186,6 +1189,7 @@ class JornadaScreenViewModel(
 
                     if (etapasAgendaveisComVinculo.isEmpty()) {
                         _agendamentosAceitosPorEtapa.value = emptyMap()
+                        _agendamentoIdsAceitosPorEtapa.value = emptyMap()
                         onResultado(possuiVinculo)
                         return
                     }
@@ -1202,6 +1206,7 @@ class JornadaScreenViewModel(
 
                                 if (response.code() == 404) {
                                     _agendamentosAceitosPorEtapa.value = emptyMap()
+                                    _agendamentoIdsAceitosPorEtapa.value = emptyMap()
                                     onResultado(possuiVinculo)
                                     return
                                 }
@@ -1217,42 +1222,66 @@ class JornadaScreenViewModel(
                                     return
                                 }
 
-                                val idsVinculosAgendaveisNaoRepetiveis =
-                                    etapasAgendaveisComVinculo
-                                        .filter { etapaVinculada ->
-                                            jornadaCarregada?.etapas?.any { etapa ->
-                                                etapa.id == etapaVinculada.id &&
-                                                        etapa.isRepetivel != 1
-                                            } == true
+                                val vinculoPorId = etapasAgendaveisComVinculo
+                                    .mapNotNull { etapaVinculada ->
+                                        val vinculoAtivo = etapaVinculada.vinculos
+                                            .filter { it.encerrado == 0 }
+                                            .maxByOrNull { it.id }
+                                        vinculoAtivo?.id?.let { idVinculo ->
+                                            idVinculo to "instituicao_${etapaVinculada.id}"
                                         }
-                                        .flatMap { it.vinculos }
-                                        .map { it.id }
-                                        .toSet()
+                                    }
+                                    .toMap()
 
-                                val idsVinculosConfirmados = body.response
+                                val agendamentosAceitos = body.response
                                     ?.agendamento
                                     .orEmpty()
                                     .filter { agendamento ->
                                         agendamento.idInstituicao == idInstituicao &&
-                                                agendamento.idVinculo in idsVinculosAgendaveisNaoRepetiveis &&
+                                                agendamento.idVinculo in vinculoPorId.keys &&
                                                 agendamento.statusAgendamento.equals(
                                                     "Aceito",
                                                     ignoreCase = true
                                                 )
                                     }
-                                    .map { it.idVinculo }
-                                    .toSet()
 
-                                _agendamentosAceitosPorEtapa.value =
-                                    etapasAgendaveisComVinculo
-                                        .flatMap { etapa ->
-                                            etapa.vinculos
-                                                .filter { it.id in idsVinculosConfirmados }
-                                                .map { "instituicao_${etapa.id}" to it.id }
+                                viewModelScope.launch {
+                                    val consumidosPorVinculo = withContext(Dispatchers.IO) {
+                                        vinculoPorId.keys.associateWith { idVinculo ->
+                                            jornadaLocalProgressDao.listarAgendamentosCicloConcluidos(
+                                                idDoadora = idDoadora,
+                                                idJornada = idJornada,
+                                                idVinculo = idVinculo
+                                            ).toSet()
+                                        }
+                                    }
+                                    val consumidos = consumidosPorVinculo.mapValues { (idVinculo, ids) ->
+                                        ids + _agendamentosConcluidosPorVinculo.value
+                                            .orEmpty()[idVinculo].orEmpty()
+                                    }
+                                    _agendamentosConcluidosPorVinculo.value = consumidos
+
+                                    val agendamentoAtualPorVinculo = agendamentosAceitos
+                                        .filter { agendamento ->
+                                            agendamento.idAgendamento !in consumidos
+                                                .getOrDefault(agendamento.idVinculo, emptySet())
+                                        }
+                                        .groupBy { it.idVinculo }
+                                        .mapValues { (_, itens) -> itens.maxByOrNull(AgendamentoDoadoraItem::idAgendamento)!! }
+
+                                    _agendamentosAceitosPorEtapa.value = agendamentoAtualPorVinculo
+                                        .mapNotNull { (idVinculo, _) ->
+                                            vinculoPorId[idVinculo]?.let { it to idVinculo }
+                                        }
+                                        .toMap()
+                                    _agendamentoIdsAceitosPorEtapa.value = agendamentoAtualPorVinculo
+                                        .mapNotNull { (idVinculo, agendamento) ->
+                                            vinculoPorId[idVinculo]?.let { it to agendamento.idAgendamento }
                                         }
                                         .toMap()
 
-                                onResultado(possuiVinculo)
+                                    onResultado(possuiVinculo)
+                                }
                             }
 
                             override fun onFailure(
@@ -1358,6 +1387,12 @@ class JornadaScreenViewModel(
     private val _agendamentosAceitosPorEtapa = MutableLiveData<Map<String, Int>>(emptyMap())
     val agendamentosAceitosPorEtapa: LiveData<Map<String, Int>> = _agendamentosAceitosPorEtapa
 
+    private val _agendamentoIdsAceitosPorEtapa = MutableLiveData<Map<String, Int>>(emptyMap())
+    val agendamentoIdsAceitosPorEtapa: LiveData<Map<String, Int>> = _agendamentoIdsAceitosPorEtapa
+
+    private val _agendamentosConcluidosPorVinculo = MutableLiveData<Map<Int, Set<Int>>>(emptyMap())
+    val agendamentosConcluidosPorVinculo: LiveData<Map<Int, Set<Int>>> = _agendamentosConcluidosPorVinculo
+
     private val _agendamentosEmAvanco = MutableLiveData<Set<String>>(emptySet())
     val agendamentosEmAvanco: LiveData<Set<String>> = _agendamentosEmAvanco
 
@@ -1371,17 +1406,23 @@ class JornadaScreenViewModel(
 
         val etapa = _etapas.value.orEmpty().firstOrNull { it.id == etapaId }
         val idVinculoAceito = _agendamentosAceitosPorEtapa.value.orEmpty()[etapaId]
+        val idAgendamentoAceito = _agendamentoIdsAceitosPorEtapa.value.orEmpty()[etapaId]
+        val repetivel = etapa?.isRepetivel == 1
 
         val erro = when {
             etapa == null ->
                 "Não foi possível localizar esta etapa."
             etapa.status != JornadaStatus.ATUAL ->
                 "Esta etapa não está disponível para continuação."
-            etapa.isAgendavel != 1 || etapa.isRepetivel == 1 ->
+            etapa.isAgendavel != 1 ->
                 "Esta etapa não pode avançar pelo aceite do agendamento."
             idVinculoAceito == null ||
                     _vinculosPorEtapa.value.orEmpty()[etapaId] != idVinculoAceito ->
                 "O aceite do agendamento ainda não foi confirmado."
+            repetivel && (etapa.ciclosRestantes == null || etapa.ciclosRestantes <= 0) ->
+                "Esta etapa não possui ciclos restantes."
+            repetivel && idAgendamentoAceito == null ->
+                "Não foi possível identificar o agendamento deste ciclo."
             else -> null
         }
 
@@ -1396,6 +1437,8 @@ class JornadaScreenViewModel(
 
         concluirEtapaInstitucional(
             etapaId = etapaId,
+            idVinculoConcluido = idVinculoAceito.takeIf { repetivel },
+            idAgendamentoCiclo = idAgendamentoAceito.takeIf { repetivel },
             onSucesso = {
                 _agendamentosEmAvanco.value = _agendamentosEmAvanco.value.orEmpty() - etapaId
                 _errosAvancoAgendamento.value = _errosAvancoAgendamento.value.orEmpty() - etapaId
@@ -1934,7 +1977,12 @@ class JornadaScreenViewModel(
         }
 
         if (etapa.isRepetivel == 1) {
-            concluirEtapaInstitucional(etapaId, idVinculo, onSucesso, onErro)
+            concluirEtapaInstitucional(
+                etapaId = etapaId,
+                idVinculoConcluido = idVinculo,
+                onSucesso = onSucesso,
+                onErro = onErro
+            )
         } else {
             concluirEtapaInstitucional(etapaId, onSucesso = onSucesso, onErro = onErro)
         }
@@ -2065,6 +2113,7 @@ class JornadaScreenViewModel(
     private fun concluirEtapaInstitucional(
         etapaId: String,
         idVinculoConcluido: Int? = null,
+        idAgendamentoCiclo: Int? = null,
         onSucesso: () -> Unit = {},
         onErro: (String) -> Unit = {}
     ) {
@@ -2110,8 +2159,41 @@ class JornadaScreenViewModel(
                 onSucesso = {
                     concluindoEtapa = false
                     Log.i(tag, "Ciclo da etapa concluído: $etapaId")
-                    onSucesso()
-                    recarregarJornada()
+
+                    if (idAgendamentoCiclo != null) {
+                        val idDoadora = idDoadoraAtual
+                        val idJornada = idJornadaAtual
+                        if (idDoadora != null && idJornada != null) {
+                            val consumidosAtuais = _agendamentosConcluidosPorVinculo.value.orEmpty()
+                            _agendamentosConcluidosPorVinculo.value = consumidosAtuais + (
+                                idVinculoConcluido to
+                                        (consumidosAtuais[idVinculoConcluido].orEmpty() + idAgendamentoCiclo)
+                                )
+                            viewModelScope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        jornadaLocalProgressDao.marcarAgendamentoCicloConcluido(
+                                            AgendamentoCicloConcluido(
+                                                idDoadora = idDoadora,
+                                                idJornada = idJornada,
+                                                idVinculo = idVinculoConcluido,
+                                                idAgendamento = idAgendamentoCiclo
+                                            )
+                                        )
+                                    }
+                                }.onFailure { erro ->
+                                    Log.e(tag, "Não foi possível salvar o agendamento concluído localmente.", erro)
+                                }
+                                onSucesso()
+                                recarregarJornada()
+                            }
+                        } else {
+                            onErro("Não foi possível guardar o agendamento concluído deste ciclo.")
+                        }
+                    } else {
+                        onSucesso()
+                        recarregarJornada()
+                    }
                 },
                 onErro = { erro ->
                     concluindoEtapa = false
@@ -2569,7 +2651,7 @@ class JornadaScreenViewModel(
                                 dados != null &&
                                 dados.idDoadora == idDoadora &&
                                 dados.idJornada == idJornadaEsperada &&
-                                dados.registrosEncerrados > 0
+                                dados.registrosEncerrados >= 0
 
                     if (!respostaValida) {
                         Log.e(tag, "Resposta inválida do cancelamento: $body")
@@ -2629,10 +2711,15 @@ class JornadaScreenViewModel(
         viewModelScope.launch {
             try {
                 val registrosExcluidos = withContext(Dispatchers.IO) {
-                    jornadaLocalProgressDao.limparProgresso(
+                    val progressoExcluido = jornadaLocalProgressDao.limparProgresso(
                         idDoadora = idDoadora,
                         idJornada = idJornada
                     )
+                    jornadaLocalProgressDao.limparAgendamentosCicloConcluidos(
+                        idDoadora = idDoadora,
+                        idJornada = idJornada
+                    )
+                    progressoExcluido
                 }
 
                 Log.i(
@@ -2680,6 +2767,9 @@ class JornadaScreenViewModel(
 
         // Vínculos e documentos
         _vinculosPorEtapa.value = emptyMap()
+        _agendamentosAceitosPorEtapa.value = emptyMap()
+        _agendamentoIdsAceitosPorEtapa.value = emptyMap()
+        _agendamentosConcluidosPorVinculo.value = emptyMap()
         _documentosEnviados.value = emptyMap()
         _documentosDoadora.value = emptyList()
         _documentosPorEtapa.value = emptyMap()

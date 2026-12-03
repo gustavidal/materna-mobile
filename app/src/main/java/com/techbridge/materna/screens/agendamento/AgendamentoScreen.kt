@@ -69,6 +69,7 @@ fun AgendamentoScreen(
     idColeta: Int,
     idDoadora: Int,
     idJornadaDoacao: Int,
+    agendamentosConcluidos: Set<Int> = emptySet(),
     iconeInstituicao: Painter,
     iconeHorario: ImageVector,
     onVoltar: () -> Unit,
@@ -139,6 +140,7 @@ fun AgendamentoScreen(
         idEtapa,
         idDoadora,
         idJornadaDoacao,
+        agendamentosConcluidos,
     ) {
         agendamentoScreenViewModel.testarBuscaHorarios(
             idInstituicao = idInstituicao,
@@ -147,6 +149,7 @@ fun AgendamentoScreen(
             idDoadora = idDoadora,
             idJornadaDoacao = idJornadaDoacao,
             context = context.applicationContext,
+            agendamentosConcluidos = agendamentosConcluidos,
         )
     }
 
@@ -181,6 +184,7 @@ fun AgendamentoScreen(
                             idDoadora = idDoadora,
                             idJornadaDoacao = idJornadaDoacao,
                             context = context.applicationContext,
+                            agendamentosConcluidos = agendamentosConcluidos,
                         )
                     },
                 ) {
@@ -534,6 +538,7 @@ fun AgendamentoScreen(
                         idDoadora = idDoadora,
                         idJornadaDoacao = idJornadaDoacao,
                         context = context.applicationContext,
+                        agendamentosConcluidos = agendamentosConcluidos,
                     )
                 },
                 enabled =
