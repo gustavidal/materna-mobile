@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -227,6 +228,12 @@ fun JornadaStepCard(
                         } else {
                             "Nenhum ciclo restante"
                         },
+                        modifier = Modifier
+                            .background(
+                                color = colorResource(R.color.pink_beige),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = colorResource(R.color.main_pink)

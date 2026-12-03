@@ -41,6 +41,8 @@ import java.util.Locale
 fun JornadaFinalizada(
     nomeInstituicao: String,
     dataFinalizacao: Long?,
+    iniciando: Boolean = false,
+    erroIniciar: String? = null,
     onIniciarNovaJornada: () -> Unit,
     onVoltarInicio: () -> Unit
 ) {
@@ -121,6 +123,7 @@ fun JornadaFinalizada(
 
             Button(
                 onClick = onIniciarNovaJornada,
+                enabled = !iniciando,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
@@ -130,15 +133,27 @@ fun JornadaFinalizada(
                 )
             ) {
                 Text(
-                    text = "Iniciar nova jornada",
+                    text = if (iniciando) "Encerrando jornada atual..." else "Iniciar nova jornada",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
             }
 
+            erroIniciar?.let { mensagem ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = mensagem,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                    color = colorResource(R.color.error_red)
+                )
+            }
+
             TextButton(
                 onClick = onVoltarInicio,
+                enabled = !iniciando,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(

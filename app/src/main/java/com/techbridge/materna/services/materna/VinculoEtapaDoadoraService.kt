@@ -4,8 +4,10 @@ import com.techbridge.materna.models.requests.CancelarJornadaRequest
 import com.techbridge.materna.models.requests.ConcluirEtapaRequest
 import com.techbridge.materna.models.requests.ConcluirCicloRequest
 import com.techbridge.materna.models.requests.CriarVinculoEtapaRequest
+import com.techbridge.materna.models.requests.FinalizarExecucaoJornadaRequest
 import com.techbridge.materna.models.responses.CancelarJornadaResponse
 import com.techbridge.materna.models.responses.CriarVinculoEtapaResponse
+import com.techbridge.materna.models.responses.FinalizarExecucaoJornadaResponse
 import com.techbridge.materna.models.responses.VinculoEtapaDoadoraResponse
 import okhttp3.ResponseBody
 import retrofit2.Call
@@ -47,4 +49,10 @@ interface VinculoEtapaDoadoraService {
         @Path("id") idVinculo: Int,
         @Body request: CancelarJornadaRequest
     ): Call<CancelarJornadaResponse>
+
+    @Headers("Content-Type: application/json")
+    @PATCH("vinculo-etapa-doadora/finalizar")
+    fun finalizarExecucaoJornada(
+        @Body request: FinalizarExecucaoJornadaRequest
+    ): Call<FinalizarExecucaoJornadaResponse>
 }

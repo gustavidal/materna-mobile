@@ -88,6 +88,8 @@ fun JornadaScreen(
     val erroCancelamento       by jornadaScreenViewModel.erroCancelamento.observeAsState()
     val jornadaCancelada       by jornadaScreenViewModel.jornadaCancelada.observeAsState(false)
     val dataFinalizacao        by jornadaScreenViewModel.dataFinalizacao.observeAsState(null)
+    val iniciandoNovaJornada by jornadaScreenViewModel.iniciandoNovaJornada.observeAsState(false)
+    val erroIniciarNovaJornada by jornadaScreenViewModel.erroIniciarNovaJornada.observeAsState(null)
 
     var mostrarDialogoCancelamento by remember {
         mutableStateOf(false)
@@ -231,6 +233,8 @@ fun JornadaScreen(
                     JornadaFinalizada(
                         nomeInstituicao = nomeInstituicao,
                         dataFinalizacao = dataFinalizacao,
+                        iniciando = iniciandoNovaJornada,
+                        erroIniciar = erroIniciarNovaJornada,
                         onIniciarNovaJornada = {
                             jornadaScreenViewModel.iniciarNovaJornada {
                                 navController.navigate("servicos") {

@@ -17,11 +17,13 @@ import com.techbridge.materna.models.requests.ConcluirEtapaRequest
 import com.techbridge.materna.models.requests.ConcluirCicloRequest
 import com.techbridge.materna.models.requests.CriarVinculoEtapaRequest
 import com.techbridge.materna.models.requests.EnviarDocumentoRequest
+import com.techbridge.materna.models.requests.FinalizarExecucaoJornadaRequest
 import com.techbridge.materna.models.responses.CancelarJornadaResponse
 import com.techbridge.materna.models.responses.CriarVinculoEtapaResponse
 import com.techbridge.materna.models.responses.DocumentoDoadoraResponse
 import com.techbridge.materna.models.responses.DocumentoResponse
 import com.techbridge.materna.models.responses.DocumentosDoadoraResponse
+import com.techbridge.materna.models.responses.FinalizarExecucaoJornadaResponse
 import com.techbridge.materna.models.responses.EnviarDocumentoResponse
 import com.techbridge.materna.models.responses.AgendamentosDoadoraResponse
 import com.techbridge.materna.models.responses.InstituicaoApiResponse
@@ -115,6 +117,12 @@ class JornadaScreenViewModel(
 
     private val _dataFinalizacao = MutableLiveData<Long?>(null)
     val dataFinalizacao: LiveData<Long?> = _dataFinalizacao
+
+    private val _iniciandoNovaJornada = MutableLiveData(false)
+    val iniciandoNovaJornada: LiveData<Boolean> = _iniciandoNovaJornada
+
+    private val _erroIniciarNovaJornada = MutableLiveData<String?>(null)
+    val erroIniciarNovaJornada: LiveData<String?> = _erroIniciarNovaJornada
 
     private fun marcadorFinalizacao(idInstituicao: Int) = "jornada_concluida_$idInstituicao"
 
@@ -641,23 +649,85 @@ class JornadaScreenViewModel(
     fun iniciarNovaJornada(onConcluido: () -> Unit) {
         val idDoadora = idDoadoraAtual
         val idJornada = idJornadaAtual
+        val idInstituicao = idInstituicaoSelecionada
 
-        if (idDoadora == null || idJornada == null) {
-            onConcluido()
+        if (_iniciandoNovaJornada.value == true) return
+        if (idDoadora == null || idJornada == null || idInstituicao == null) {
+            _erroIniciarNovaJornada.value = "Não foi possível identificar a jornada finalizada."
             return
         }
 
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    jornadaLocalProgressDao.limparProgresso(idDoadora, idJornada)
-                }
-            } catch (e: Exception) {
-                Log.e("Jornada", "Erro ao limpar jornada finalizada", e)
-            }
+        _iniciandoNovaJornada.value = true
+        _erroIniciarNovaJornada.value = null
 
-            onConcluido()
-        }
+        val request = FinalizarExecucaoJornadaRequest(
+            idJornada = idJornada,
+            idInstituicao = idInstituicao
+        )
+
+        MaternaRetrofitFactory(applicationContext)
+            .getVinculoEtapaDoadoraService()
+            .finalizarExecucaoJornada(request)
+            .enqueue(object : Callback<FinalizarExecucaoJornadaResponse> {
+                override fun onResponse(
+                    call: Call<FinalizarExecucaoJornadaResponse>,
+                    response: Response<FinalizarExecucaoJornadaResponse>
+                ) {
+                    val body = response.body()
+                    val dados = body?.response
+                    val valido = response.isSuccessful &&
+                            body?.status == true &&
+                            body.statusCode == response.code() &&
+                            dados?.idDoadora == idDoadora &&
+                            dados.idJornada == idJornada &&
+                            dados.idInstituicao == idInstituicao &&
+                            dados.idExecucao > 0
+
+                    if (!valido) {
+                        val erro = response.errorBody()?.string()
+                        val mensagemApi = (body?.message ?: erro)?.let { texto ->
+                            try {
+                                val json = JSONObject(texto)
+                                listOf(json.optString("message"), json.optString("field"))
+                                    .filter(String::isNotBlank)
+                                    .joinToString(" ")
+                                    .takeIf(String::isNotBlank)
+                            } catch (_: JSONException) {
+                                texto.takeIf(String::isNotBlank)
+                            }
+                        }
+
+                        _iniciandoNovaJornada.value = false
+                        _erroIniciarNovaJornada.value = mensagemApi
+                            ?: "Não foi possível encerrar a jornada atual (HTTP ${response.code()})."
+                        return
+                    }
+
+                    viewModelScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                jornadaLocalProgressDao.limparProgresso(idDoadora, idJornada)
+                            }
+                            _iniciandoNovaJornada.value = false
+                            onConcluido()
+                        } catch (e: Exception) {
+                            Log.e("Jornada", "Execução encerrada, mas não foi possível limpar o progresso local.", e)
+                            _iniciandoNovaJornada.value = false
+                            _erroIniciarNovaJornada.value =
+                                "A jornada foi encerrada, mas não foi possível limpar o progresso local. Tente novamente."
+                        }
+                    }
+                }
+
+                override fun onFailure(
+                    call: Call<FinalizarExecucaoJornadaResponse>,
+                    t: Throwable
+                ) {
+                    Log.e("Jornada", "Falha ao encerrar a execução finalizada.", t)
+                    _iniciandoNovaJornada.value = false
+                    _erroIniciarNovaJornada.value = "Falha de conexão ao encerrar a jornada. Tente novamente."
+                }
+            })
     }
 
     fun exibirSemBanco() {
@@ -1026,11 +1096,7 @@ class JornadaScreenViewModel(
                             } == true
 
                             if (repetivel) {
-                                val ciclos = vinculosPorCiclo(etapa.vinculos)
-                                ciclos.isNotEmpty() &&
-                                        ciclos.all {
-                                            !it.dataConclusao.isNullOrBlank()
-                                        }
+                                etapa.vinculos.any { it.encerrado == 1 }
                             } else {
                                 jornadaCarregada?.etapas?.any {
                                     it.id == etapa.id && it.isRepetivel == 0
@@ -1046,7 +1112,7 @@ class JornadaScreenViewModel(
                         }
                         .toSet()
 
-                    // A data de conclusão indica quais ciclos já foram finalizados.
+                    // O vínculo repetível mantém o número de ciclos restantes em `ciclo`.
                     ciclosRestantesPorEtapa = etapasDaJornada
                         .filter { etapa ->
                             jornadaCarregada?.etapas?.any {
@@ -1057,9 +1123,10 @@ class JornadaScreenViewModel(
                             etapa.vinculos
                                 .takeIf { it.isNotEmpty() }
                                 ?.let { vinculos ->
-                                    etapa.id to vinculosPorCiclo(vinculos).count {
-                                        it.dataConclusao.isNullOrBlank()
-                                    }
+                                    val cicloAtivo = vinculos
+                                        .filter { it.encerrado == 0 }
+                                        .maxByOrNull { it.id }
+                                    etapa.id to (cicloAtivo?.ciclo ?: 0)
                                 }
                         }
                         .toMap()
@@ -1086,9 +1153,9 @@ class JornadaScreenViewModel(
                             } == true
 
                             val vinculoAtivo = if (repetivel) {
-                                vinculosPorCiclo(etapa.vinculos)
-                                    .filter { it.dataConclusao.isNullOrBlank() }
-                                    .maxByOrNull { it.ciclo }
+                                etapa.vinculos
+                                    .filter { it.encerrado == 0 }
+                                    .maxByOrNull { it.id }
                             } else {
                                 etapa.vinculos
                                     .filter { isVinculoAtivo(it) }
@@ -1514,17 +1581,7 @@ class JornadaScreenViewModel(
 
     private fun isVinculoAtivo(vinculo: VinculoEtapa): Boolean {
         return vinculo.encerrado == 0 &&
-                vinculo.status == "em_andamento" &&
-                vinculo.dataConclusao.isNullOrBlank()
-    }
-
-    private fun vinculosPorCiclo(vinculos: List<VinculoEtapa>): List<VinculoEtapa> {
-        return vinculos
-            .groupBy { it.ciclo }
-            .values
-            .mapNotNull { ciclo ->
-                ciclo.maxByOrNull { it.id }
-            }
+                vinculo.status == "em_andamento"
     }
 
     private fun obterVinculoCancelavel(

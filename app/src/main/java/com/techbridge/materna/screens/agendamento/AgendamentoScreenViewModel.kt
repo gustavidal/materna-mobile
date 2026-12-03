@@ -14,6 +14,7 @@ import com.techbridge.materna.models.responses.CancelarAgendamentoResponse
 import com.techbridge.materna.models.responses.HorarioAgenda
 import com.techbridge.materna.models.responses.HorariosAgendaResponse
 import com.techbridge.materna.services.materna.MaternaRetrofitFactory
+import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -411,7 +412,10 @@ class AgendamentoScreenViewModel : ViewModel() {
                     )
                 } else {
                     _isLoading.value = false
-                    _mensagemErro.value = body?.message ?: "Não foi possível confirmar o agendamento."
+                    _mensagemErro.value = body?.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?: extrairMensagemErro(response.errorBody()?.string())
+                        ?: "Não foi possível confirmar o agendamento. HTTP ${response.code()}."
                     validarFormulario()
                 }
             }
@@ -425,6 +429,19 @@ class AgendamentoScreenViewModel : ViewModel() {
                 validarFormulario()
             }
         })
+    }
+
+    private fun extrairMensagemErro(corpo: String?): String? {
+        if (corpo.isNullOrBlank()) return null
+
+        return try {
+            val json = JSONObject(corpo)
+            val mensagem = json.optString("message").takeIf { it.isNotBlank() }
+            val campo = json.optString("field").takeIf { it.isNotBlank() }
+            listOfNotNull(mensagem, campo).joinToString(" ").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            corpo.trim().takeIf { it.isNotBlank() }
+        }
     }
 
     fun cancelarAgendamento(
