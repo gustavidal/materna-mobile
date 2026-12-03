@@ -62,6 +62,7 @@ fun JornadaStepCard(
     continuandoEtapaDocumento: Boolean = false,
     erroContinuarEtapaDocumento: String? = null,
     onContinuarEtapaDocumento: (etapaId: String) -> Unit = {},
+    onAbrirSeletorDocumento: () -> Unit = {},
     agendamentoAceito: Boolean = false,
     continuandoEtapaAgendamento: Boolean = false,
     erroContinuarEtapaAgendamento: String? = null,
@@ -449,6 +450,7 @@ fun JornadaStepCard(
                     onContinuarEtapa = {
                         onContinuarEtapaDocumento(etapa.id)
                     },
+                    onAbrirSeletorDocumento = onAbrirSeletorDocumento,
                     onTentarNovamenteDocumentos = onTentarNovamenteDocumentos,
                     onEnviarDocumento = { url ->
                         onDocumentoEnviado(etapa.id, url)

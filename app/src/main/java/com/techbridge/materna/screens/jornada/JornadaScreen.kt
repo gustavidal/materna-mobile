@@ -27,6 +27,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
@@ -43,6 +44,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.techbridge.materna.R
 import com.techbridge.materna.components.JornadaAguardandoFinalizacao
@@ -115,6 +119,21 @@ fun JornadaScreen(
 
     val carregandoJornada =
         estado == JornadaEstado.CARREGANDO
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, jornadaScreenViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                jornadaScreenViewModel.recarregarJornada()
+            }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(estado) {
         if (!carregandoJornada) {
@@ -250,6 +269,9 @@ fun JornadaScreen(
                         errosAvancoDocumento = errosAvancoDocumento,
                         onContinuarEtapaDocumento = { etapaId ->
                             jornadaScreenViewModel.continuarAposAceite(etapaId)
+                        },
+                        onAbrirSeletorDocumento = {
+                            jornadaScreenViewModel.informarAberturaSeletorDocumento()
                         },
                         agendamentosAceitosPorEtapa = agendamentosAceitosPorEtapa,
                         agendamentosEmAvanco = agendamentosEmAvanco,

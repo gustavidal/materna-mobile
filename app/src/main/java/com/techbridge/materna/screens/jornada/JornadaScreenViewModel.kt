@@ -14,6 +14,7 @@ import com.techbridge.materna.models.domain.JornadaEtapa
 import com.techbridge.materna.models.domain.JornadaStatus
 import com.techbridge.materna.models.requests.CancelarJornadaRequest
 import com.techbridge.materna.models.requests.ConcluirEtapaRequest
+import com.techbridge.materna.models.requests.ConcluirCicloRequest
 import com.techbridge.materna.models.requests.CriarVinculoEtapaRequest
 import com.techbridge.materna.models.requests.EnviarDocumentoRequest
 import com.techbridge.materna.models.responses.CancelarJornadaResponse
@@ -95,6 +96,7 @@ class JornadaScreenViewModel(
     private var etapasInstitucionaisConcluidas: Set<String> = emptySet()
     private var criandoVinculo = false
     private var concluindoEtapa = false
+    private var ignorarProximaRecargaAposSeletorDocumento = false
 
     private val _cancelandoJornada = MutableLiveData(false)
     val cancelandoJornada: LiveData<Boolean> = _cancelandoJornada
@@ -1218,9 +1220,17 @@ class JornadaScreenViewModel(
     }
 
     fun recarregarJornada() {
+        if (ignorarProximaRecargaAposSeletorDocumento) {
+            ignorarProximaRecargaAposSeletorDocumento = false
+            return
+        }
+
         if (
             _cancelandoJornada.value == true ||
-            _jornadaCancelada.value == true
+            _jornadaCancelada.value == true ||
+            _documentosEmRegistro.value.orEmpty().isNotEmpty() ||
+            criandoVinculo ||
+            concluindoEtapa
         ) return
 
         if (cancelamentoConfirmadoApi) {
@@ -1242,6 +1252,10 @@ class JornadaScreenViewModel(
         _mensagemErro.value = ""
 
         testarBuscaInstituicao(idInstituicao)
+    }
+
+    fun informarAberturaSeletorDocumento() {
+        ignorarProximaRecargaAposSeletorDocumento = true
     }
 
     private val _documentosEnviados = MutableLiveData<Map<String, String>>(emptyMap())
@@ -1727,12 +1741,37 @@ class JornadaScreenViewModel(
 
                         onSucesso(idVinculo)
                     } else {
+                        val erroApi = response.errorBody()?.string()
+                        val mensagemApi = erroApi?.let { corpo ->
+                            try {
+                                val json = JSONObject(corpo)
+                                listOf(
+                                    json.optString("message"),
+                                    json.optString("field")
+                                )
+                                    .filter(String::isNotBlank)
+                                    .joinToString(" ")
+                                    .takeIf(String::isNotBlank)
+                            } catch (exception: JSONException) {
+                                Log.w(
+                                    "JornadaVinculo",
+                                    "Resposta de erro não está em JSON.",
+                                    exception
+                                )
+                                null
+                            }
+                        }
+
                         Log.e(
                             "DocumentoEnvio",
-                            "Erro ao criar vínculo: HTTP ${response.code()}"
+                            "Erro ao criar vínculo: HTTP ${response.code()} | $erroApi"
                         )
 
-                        onErro("Não foi possível criar o vínculo.")
+                        onErro(
+                            mensagemApi
+                                ?: response.body()?.message
+                                ?: "Não foi possível criar o vínculo."
+                        )
                     }
                 }
 
@@ -1884,6 +1923,7 @@ class JornadaScreenViewModel(
     private fun encerrarVinculoEtapa(
         idVinculo: Int,
         repetivel: Boolean = false,
+        cicloEsperado: Int? = null,
         onSucesso: () -> Unit,
         onErro: (String) -> Unit
     ) {
@@ -1899,7 +1939,15 @@ class JornadaScreenViewModel(
         val service = MaternaRetrofitFactory(applicationContext)
             .getVinculoEtapaDoadoraService()
         val call = if (repetivel) {
-            service.concluirCiclo(idVinculo)
+            val ciclo = cicloEsperado
+            if (ciclo == null || ciclo < 1) {
+                onErro("Não foi possível confirmar a quantidade de ciclos desta etapa.")
+                return
+            }
+            service.concluirCiclo(
+                idVinculo,
+                ConcluirCicloRequest(cicloEsperado = ciclo)
+            )
         } else {
             service.concluirEtapa(idVinculo, request)
         }
@@ -2001,6 +2049,7 @@ class JornadaScreenViewModel(
             encerrarVinculoEtapa(
                 idVinculo = idVinculoConcluido,
                 repetivel = true,
+                cicloEsperado = etapa.ciclosRestantes,
                 onSucesso = {
                     concluindoEtapa = false
                     Log.i(tag, "Ciclo da etapa concluído: $etapaId")

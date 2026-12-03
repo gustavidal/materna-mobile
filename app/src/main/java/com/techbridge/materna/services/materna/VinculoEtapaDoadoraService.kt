@@ -2,6 +2,7 @@ package com.techbridge.materna.services.materna
 
 import com.techbridge.materna.models.requests.CancelarJornadaRequest
 import com.techbridge.materna.models.requests.ConcluirEtapaRequest
+import com.techbridge.materna.models.requests.ConcluirCicloRequest
 import com.techbridge.materna.models.requests.CriarVinculoEtapaRequest
 import com.techbridge.materna.models.responses.CancelarJornadaResponse
 import com.techbridge.materna.models.responses.CriarVinculoEtapaResponse
@@ -33,9 +34,11 @@ interface VinculoEtapaDoadoraService {
         @Body request: ConcluirEtapaRequest
     ): Call<ResponseBody>
 
+    @Headers("Content-Type: application/json")
     @PATCH("vinculo-etapa-doadora/{id}/concluir")
     fun concluirCiclo(
-        @Path("id") idVinculo: Int
+        @Path("id") idVinculo: Int,
+        @Body request: ConcluirCicloRequest
     ): Call<ResponseBody>
 
     @Headers("Content-Type: application/json")

@@ -56,6 +56,7 @@ fun DocumentoEtapa(
     continuandoEtapa: Boolean = false,
     erroContinuarEtapa: String? = null,
     onContinuarEtapa: () -> Unit = {},
+    onAbrirSeletorDocumento: () -> Unit = {},
     onTentarNovamenteDocumentos: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -74,6 +75,7 @@ fun DocumentoEtapa(
     val seletorDocumento = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        // O retorno do seletor não deve disparar uma recarga que desmonte este cartão.
         if (uri != null && !enviando && !registrandoDocumento) {
             documentoSelecionado = uri
             urlDocumento = null
@@ -271,6 +273,7 @@ fun DocumentoEtapa(
 
         Button(
             onClick = {
+                onAbrirSeletorDocumento()
                 seletorDocumento.launch(
                     arrayOf(
                         "application/pdf",
