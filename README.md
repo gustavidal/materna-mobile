@@ -6,6 +6,8 @@
 
 ### Conectando doadoras de leite humano ao cuidado que salva vidas
 
+> Parte do ecossistema [Materna — Projeto Integrador](https://github.com/gustavidal/tcc-ds), desenvolvido pela equipe TechBridge no SENAI Jandira.
+
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=android&logoColor=white)](https://developer.android.com/compose)
 [![Android](https://img.shields.io/badge/Android-API%2027%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
